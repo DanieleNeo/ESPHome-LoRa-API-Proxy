@@ -16,9 +16,6 @@ api:
   encryption:
     key: ${gateway_api_key}
   reboot_timeout: 0s
-ota:
-  - platform: esphome
-    password: ${gateway_ota_password}
 spi:
   clk_pin: GPIO9
   mosi_pin: GPIO10
