@@ -47,12 +47,14 @@ class Client {
         Bytes b(rx.begin()+3,rx.begin()+3+len);rx.erase(rx.begin(),rx.begin()+3+len);
         if(phase==0){
           auto p=prologue(b);if(handshake.init(ctx,p.data(),p.size())!=0){dead=true;break;}
-          if(!frame(server_hello(n.name,n.compact_mac)))break;phase=1;
+          if(!frame(server_hello(n.name,n.compact_mac))) break;
+          phase=1;
         }else if(phase==1){
           if(b.empty()||b[0]!=0||handshake.read_message(b.data()+1,b.size()-1)!=0){reject("Handshake MAC failure");break;}
           uint8_t out[65]{};size_t outlen=0;
           if(handshake.action()!=noise::NoiseResponderHandshake::Action::ACTION_WRITE||handshake.write_message(out+1,64,outlen)!=0||handshake.split(send_cipher,recv_cipher)!=0){dead=true;break;}
-          if(!frame(Bytes(out,out+1+outlen)))break;phase=2;
+          if(!frame(Bytes(out,out+1+outlen))) break;
+          phase=2;
         }else{
           NoiseBuffer nb;noise_buffer_init(nb);noise_buffer_set_inout(nb,b.data(),b.size(),b.size());
           if(b.size()<20||noise_cipherstate_decrypt(recv_cipher,&nb)!=0){dead=true;break;}b.resize(nb.size);
@@ -67,7 +69,8 @@ class Client {
       auto sent=::send(fd,tx.data(),std::min<size_t>(tx.size(),1024),0);
       if(sent>0)tx.erase(tx.begin(),tx.begin()+sent);else if(sent<0&&!retryable())dead=true;else if(sent==0)dead=true;
     }
-    if(closing&&tx.empty())dead=true;return;
+    if(closing&&tx.empty()) dead=true;
+    return;
   }
  protected:
   uint8_t phase=0;bool closing=false;Bytes rx,tx;
@@ -102,20 +105,23 @@ void LoraApiGateway::receive_packet(const std::vector<uint8_t>&packet,float rssi
   for(size_t i=0;i<snap.fields.size();i++)n.receive(i,snap.fields[i].value,now);
   rssi_=rssi;snr_=snr;ESP_LOGD(TAG,"Accepted snapshot %u RSSI %.1f SNR %.1f",unsigned(h.seq),rssi,snr);
 }
-void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.1.0: virtual TCP %u, dynamic sensor registry",base_port_);}
+void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.1.2: virtual TCP %u, dynamic sensor registry",base_port_);}
 void LoraApiGateway::close_node(unsigned node){for(auto &c:clients_)if(c->index==node)c->dead=true;}
 void LoraApiGateway::loop(){
   const auto now=millis();
   for(unsigned i=0;i<nodes_.size();i++){
     auto &n=nodes_[i];n.expire(now);if(!n.online)close_node(i);
-    if(listeners_[i]<0)continue;int fd=::accept(listeners_[i],nullptr,nullptr);if(fd<0)continue;
+    if(listeners_[i]<0) continue;
+    int fd=::accept(listeners_[i],nullptr,nullptr);
+    if(fd<0) continue;
     if(!n.online||clients_.size()>=MAX_CLIENTS||!nonblock(fd)){::close(fd);continue;}
     clients_.push_back(std::make_unique<Client>(fd,i,now));
   }
   for(auto &c:clients_)c->pump(nodes_[c->index],context_,now);
   for(auto &n:nodes_) {
     for(auto &e:n.sensors) {
-      if(!e.dirty)continue;e.dirty=false;
+      if(!e.dirty) continue;
+      e.dirty=false;
       for(auto &c:clients_)if(!c->dead&&c->state.subscribed&&!c->state.closing&& &nodes_[c->index]==&n)c->send_message(sensor_state(e));
     }
   }

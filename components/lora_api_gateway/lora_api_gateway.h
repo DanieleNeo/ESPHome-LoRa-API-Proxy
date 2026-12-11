@@ -10,7 +10,8 @@ namespace esphome::lora_api_gateway {
 class Client;
 class LoraApiGateway : public Component {
  public:
-  LoraApiGateway();~LoraApiGateway() override;
+  LoraApiGateway();
+  ~LoraApiGateway();
   void set_key_byte(unsigned i,uint8_t v){if(i<key_.size())key_[i]=v;}
   void set_radio_key_byte(unsigned i,uint8_t v){if(i<radio_key_.size())radio_key_[i]=v;}
   void set_base_port(uint16_t port){base_port_=port;}

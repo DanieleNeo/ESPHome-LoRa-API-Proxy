@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.2 — Correzione compilazione ESPHome 2026.11.2
+
+- Rimosso `override` dal distruttore del gateway: `Component` non ha un distruttore virtuale.
+- Corrette cinque segnalazioni `-Wmisleading-indentation` senza modificare il flusso di esecuzione.
+- Aggiornato il numero di versione riportato nei log del gateway.
+- Nessuna modifica a YAML, tracker, protocollo radio o credenziali OTA.
+- Test host e verifica strutturale Git eseguiti; compilazione ESP-IDF completa da verificare.
+
 ## 0.1.1 — Distribuzione Git
 
 - Entry point remoti per gateway e tracker, con package e componenti dallo stesso repository/ref.
