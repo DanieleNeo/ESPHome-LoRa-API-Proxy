@@ -1,0 +1,33 @@
+import base64
+import re
+import esphome.codegen as cg
+import esphome.config_validation as cv
+from esphome.const import CONF_ID
+from esphome.components import sensor, sx126x
+DEPENDENCIES = ['esp32','sx126x','sensor']
+AUTO_LOAD = ['lora_api_wire']
+ns = cg.esphome_ns.namespace('lora_api_node')
+Node = ns.class_('LoraApiNode',cg.Component)
+def radio_key(value):
+    value=cv.string_strict(value)
+    try:
+        raw=base64.b64decode(value,validate=True)
+        if len(raw)==32 and any(raw): return value
+    except Exception: pass
+    raise cv.Invalid('Expected a nonzero 32-byte base64 key')
+def id_str(v):
+    v=cv.string_strict(v)
+    if not re.fullmatch('[a-z][a-z0-9_]{0,30}',v): raise cv.Invalid('Invalid stable object ID')
+    return v
+def check(c):
+    ids=[e['object_id'] for e in c['sensors']]
+    if not 1<=len(ids)<=16 or len(set(ids))!=len(ids): raise cv.Invalid('1-16 distinct sensors required')
+    return c
+CONFIG_SCHEMA=cv.All(cv.Schema({cv.GenerateID():cv.declare_id(Node),cv.Required('radio_id'):cv.use_id(sx126x.SX126x),cv.Required('radio_key'):cv.sensitive(radio_key),cv.Optional('node_name',default='loratracker866'):cv.string_strict,cv.Optional('friendly_name',default='LoRa Tracker'):cv.string_strict,cv.Required('sensors'):cv.ensure_list(cv.Schema({cv.Required('source_id'):cv.use_id(sensor.Sensor),cv.Required('object_id'):id_str,cv.Required('name'):cv.string_strict,cv.Optional('unit',default=''):cv.string_strict,cv.Optional('device_class',default=''):cv.string_strict,cv.Optional('accuracy_decimals',default=0):cv.int_range(min=0,max=7)}))}).extend(cv.COMPONENT_SCHEMA),cv.only_with_framework('esp-idf'),check)
+async def to_code(c):
+    var=cg.new_Pvariable(c[CONF_ID]); await cg.register_component(var,c)
+    cg.add(var.set_radio(await cg.get_variable(c['radio_id'])))
+    cg.add(var.set_identity(c['node_name'],c['friendly_name']))
+    for i,b in enumerate(base64.b64decode(c['radio_key'])): cg.add(var.set_key_byte(i,b))
+    for e in c['sensors']:
+        cg.add(var.add_sensor(await cg.get_variable(e['source_id']),e['object_id'],e['name'],e['unit'],e['device_class'],e['accuracy_decimals']))

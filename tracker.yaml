@@ -1,0 +1,18 @@
+# Copiare questo file nella directory ESPHome. Configurazione e codice vengono da Git.
+substitutions:
+  lora_radio_key: !secret lora_radio_key
+
+packages:
+  firmware:
+    url: !secret lora_proxy_repository
+    ref: !secret lora_proxy_ref
+    files: [packages/tracker.yaml]
+    refresh: 5min
+
+external_components:
+  - source:
+      type: git
+      url: !secret lora_proxy_repository
+      ref: !secret lora_proxy_ref
+    components: [lora_api_node, lora_api_wire]
+    refresh: 5min

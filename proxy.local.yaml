@@ -1,0 +1,17 @@
+# Solo sviluppo nel checkout Git: compila i file di lavoro, anche non committati.
+substitutions:
+  gateway_api_key: !secret gateway_api_key
+  gateway_ota_password: !secret gateway_ota_password
+  lora_radio_key: !secret lora_radio_key
+  tracker_api_key: !secret tracker_api_key
+  wifi_password: !secret wifi_password
+  wifi_ssid: !secret wifi_ssid
+
+packages:
+  firmware: !include packages/proxy.yaml
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [lora_api_gateway, lora_api_wire]

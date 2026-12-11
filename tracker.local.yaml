@@ -1,0 +1,12 @@
+# Solo sviluppo nel checkout Git: compila i file di lavoro, anche non committati.
+substitutions:
+  lora_radio_key: !secret lora_radio_key
+
+packages:
+  firmware: !include packages/tracker.yaml
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [lora_api_node, lora_api_wire]

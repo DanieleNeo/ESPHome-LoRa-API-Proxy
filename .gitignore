@@ -1,0 +1,27 @@
+# ESPHome / toolchain
+.esphome/
+.pio/
+.pioenvs/
+.piolibdeps/
+.platformio/
+/build/
+/dist/
+*.elf
+*.bin
+*.map
+*.uf2
+*.hex
+# Secrets (including nested configurations)
+secrets.yaml
+secrets.yml
+.env
+.env.*
+# Python / local tools
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

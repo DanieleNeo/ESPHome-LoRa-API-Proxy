@@ -1,0 +1,23 @@
+# Copiare questo file nella directory ESPHome. Configurazione e codice vengono da Git.
+substitutions:
+  gateway_api_key: !secret gateway_api_key
+  gateway_ota_password: !secret gateway_ota_password
+  lora_radio_key: !secret lora_radio_key
+  tracker_api_key: !secret tracker_api_key
+  wifi_password: !secret wifi_password
+  wifi_ssid: !secret wifi_ssid
+
+packages:
+  firmware:
+    url: !secret lora_proxy_repository
+    ref: !secret lora_proxy_ref
+    files: [packages/proxy.yaml]
+    refresh: 5min
+
+external_components:
+  - source:
+      type: git
+      url: !secret lora_proxy_repository
+      ref: !secret lora_proxy_ref
+    components: [lora_api_gateway, lora_api_wire]
+    refresh: 5min
