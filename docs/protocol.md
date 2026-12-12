@@ -48,3 +48,7 @@ Operations 10–13 carry a canonical authenticated PHY token and use the same un
 ## 0.5.1-rc5 finite SCAN extension
 
 The authenticated v3 join body retains its byte layout and marker 1 for SCAN. In SCAN mode its existing frequency, bandwidth, SF, CR and preamble fields now describe the entire physically tuned catalog PHY, not only a fixed-modulation channel. Request, Offer and Confirm must match that PHY exactly. RENDEZVOUS frames and the existing offer-only handoff extensions are unchanged. PREPARE and COMMIT check local catalog membership in addition to the local channel mask. No change to operation token encoding, data frames, epoch or NVS record layout. Update all participants before a non-default SCAN PHY migration; old SCAN clients cannot discover a non-default modulation. See [RC5](network-manager-051-rc5.md).
+
+## RC6 authenticated restart hint
+
+Discovery v3 adds kind 4 (Restart). It uses the existing discovery envelope and gateway-specific downlink discovery key, the new durable gateway epoch and a fresh control sequence. Target MAC and challenge epoch/sequence are zero. The PHY description follows the existing mode rules (bootstrap for RENDEZVOUS, current catalog PHY with SCAN extension for SCAN); no handoff extension is accepted. A live node accepts only a newer epoch from its associated gateway MAC and matching network/mode/profile, then starts the normal authenticated discovery exchange. No state is installed from the hint. Legacy receivers ignore the new kind. No changes to other frame formats. See [RC6](network-manager-051-rc6.md).

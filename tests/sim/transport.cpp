@@ -32,6 +32,7 @@ static Operation last_op=Operation::None;static bool lose_commit_receipt=false;
 static Operation drop_multi_op=Operation::None;static int drop_multi_slot=-1;static bool drop_multi_receipt=false;
 static std::array<Operation,8> multi_last_op{};
 static Bytes last_command,first_full_snapshot,old_offer,old_confirm,old_request,associated_snapshot;
+static Bytes last_restart;static unsigned restart_count=0;
 static unsigned join_requests=0,join_offers=0,join_confirms=0,drop_join_confirm=0,drop_join_offer=0;
 static Phy radio_phy(const sx126x::SX126x &r){return {r.frequency/1000u,uint16_t(r.bw==sx126x::SX126X_BW_125000?125:250),r.sf,uint8_t(r.cr+4),uint8_t(r.preamble)};}
 struct Frame {sx126x::SX126x *source;Bytes packet;uint32_t due;uint32_t frequency;Phy phy;};
@@ -82,11 +83,13 @@ class Gateway : public lora_api_gateway::LoraApiGateway {
   void interval(int v){p::Bytes b;p::fixed_field(b,1,state().interval.key);p::float_field(b,2,v);queue_command({51,b});}
   void ping(){p::Bytes b;p::fixed_field(b,1,p::entity_key("proxy_ping"));queue_command({62,b});}
   void snapshot(){p::Bytes b;p::fixed_field(b,1,p::entity_key("proxy_request_snapshot"));queue_command({62,b});}
+  void announce_restart(){arm_restart_announcements();}
   void deny_airtime(){budget_.limit_ms=0;}
 };
 class Node : public lora_api_node::LoraApiNode {
  public:
   void init(sx126x::SX126x *r,const Key &k,sensor::Sensor *sensor,bool discover=false,const std::string &network="home",const std::string &name="tracker"){set_discovery(discover,network);set_radio(r);set_policy(14,36000,10,22,0);set_identity(name,name);for(unsigned i=0;i<k.size();i++)set_key_byte(i,k[i]);add_sensor(sensor,"battery","Battery","V","voltage",2);setup();}
+  bool associated()const{return join_state_==JoinState::Associated&&join_verified_;}
   void force_snapshot(){next_snapshot_=clock_ms;}
   int power()const{return power_;}
   unsigned interval()const{return interval_;}
@@ -106,7 +109,9 @@ static void step(Gateway &g,Node &n,sx126x::SX126x &gr,sx126x::SX126x &nr,uint32
 #endif
    if(f.phy!=radio_phy(f.source==&gr?nr:gr))continue;
    if(f.source==&gr){Key k;Bytes b;Control c;
-    if(h.version==DISCOVERY_VERSION){++join_offers;if(old_offer.empty())old_offer=f.packet;if(drop_join_offer){--drop_join_offer;continue;}n.receive_packet(f.packet,-93,9);continue;}
+    if(h.version==DISCOVERY_VERSION){Key dk;Bytes raw;JoinMessage j;assert(discovery_key(key,h.mac,true,dk));
+     if(unseal(dk,f.packet,h,raw)&&decode_join(raw,j)&&j.kind==JoinKind::Restart){last_restart=f.packet;++restart_count;n.receive_packet(f.packet,-93,9);continue;}
+     ++join_offers;if(old_offer.empty())old_offer=f.packet;if(drop_join_offer){--drop_join_offer;continue;}n.receive_packet(f.packet,-93,9);continue;}
     if(g.session().valid)k=g.session().down;else assert(control_key(key,h.mac,true,k));
     assert(unseal(k,f.packet,h,b)&&decode_control(b,c));if(c.sequence==0){++command_tx;last_command=f.packet;last_op=c.op;if(c.op==Operation::ChannelVerify&&drop_ack_frequency==f.frequency)continue;}else if(drop_ack_frequency==f.frequency)continue;n.receive_packet(f.packet,-93,9);}
    else if(f.source==&nr){
@@ -217,6 +222,27 @@ static void test_multi(const Key &key,bool scan){
 }
 // A crash before the durable decision must recover the previous channel;
 // a crash after the decision must recover the new one, even without FINALIZE.
+static void test_multi_restart_hint(const Key &key,bool scan){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();
+ nvs_values["lap_channel/preferred"]=868500;
+ sx126x::SX126x gr,r0,r1;Gateway g;g.set_scan_discovery(scan);g.init(&gr,key,1);g.set_discovery(true,true,"home");
+ Node n0,n1;sensor::Sensor s0,s1;s0.state=1;s1.state=2;std::vector<SimPeer> nodes;
+ auto enroll=[&](Node &n,sx126x::SX126x &radio,sensor::Sensor &sensor,const Mac &mac,const char *name){
+  fake_mac=mac;device_namespace=std::string(name)+"/";n.set_scan_discovery(scan);n.init(&radio,key,&sensor,true,"home",name);nodes.push_back({&n,&radio,device_namespace});device_namespace.clear();
+  multi_step(g,gr,nodes,100000);
+ };
+ enroll(n0,r0,s0,Mac{1,2,3,4,5,41},"hint-a");enroll(n1,r1,s1,Mac{1,2,3,4,5,42},"hint-b");
+ assert(g.online_nodes()==2&&n0.associated()&&n1.associated());
+ assert(air.empty());sx126x::SX126x fresh;Gateway recovered;recovered.set_scan_discovery(scan);recovered.init(&fresh,key,2);recovered.set_discovery(true,true,"home");
+ recovered.announce_restart();multi_step(recovered,fresh,nodes,2000);
+ assert(!n0.associated()&&!n1.associated());
+ const uint32_t started=clock_ms-2000;
+ for(unsigned i=0;i<300&&!(recovered.online_nodes()==2&&n0.associated()&&n1.associated());++i)multi_step(recovered,fresh,nodes,1000);
+ assert(recovered.online_nodes()==2&&n0.associated()&&n1.associated()&&r0.frequency==868500000&&r1.frequency==868500000);
+ assert(recovered.session_at(0).down!=recovered.session_at(1).down);
+ std::cout<<"PASS: two-node "<<(scan?"SCAN":"RENDEZVOUS")<<" restart broadcast and independent reassociation without forced snapshots ("<<clock_ms-started<<" simulated ms)\n";
+ fake_mac={1,2,3,4,5,6};
+}
 static void test_transaction_restart(const Key &key,bool scan,bool after_commit){
  nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();
  nvs_values["lap_channel/preferred"]=868500;
@@ -296,6 +322,43 @@ static void test_scan_profiles(const Key &key){
  assert(reboot.radio_associated()&&radio_phy(fresh)==target&&radio_phy(reboot_radio)==target);
  std::cout<<"PASS: SCAN catalog consensus, peer-specific rejection, cold scan across modulation, gateway durable restore without windows\n";
 }
+static void test_restart_hint(const Key &key,bool scan){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();
+ const Phy target{868400,125,8,5,8};nvs_values["lap_channel/preferred"]=phy_code(target);
+ sx126x::SX126x gr,nr;Gateway g;g.set_scan_discovery(scan);g.init(&gr,key,1);g.set_discovery(true,true,"home");
+ Node n;sensor::Sensor sensor;sensor.state=1;n.set_scan_discovery(scan);n.init(&nr,key,&sensor,true);
+ step(g,n,gr,nr,180000,key);assert(g.radio_associated()&&n.associated()&&radio_phy(nr)==target);
+ auto make_hint=[&](uint32_t epoch,const Mac &mac,const Key &root,const std::string &network,bool mode){
+  JoinMessage j;j.kind=JoinKind::Restart;j.network=network;j.scan=mode;if(mode)j.profile.set_phy(target);
+  auto raw=encode_join(j);Header h{mac,epoch,500,0,1,DISCOVERY_VERSION};Key k;Bytes b;
+  assert(discovery_key(root,mac,true,k)&&seal(k,h,raw.data(),raw.size(),b));return b;
+ };
+ Key bad=key;bad[0]^=1;Mac other=gateway_mac;other[0]^=1;
+ for(auto b:{make_hint(1,gateway_mac,key,"home",scan),make_hint(2,gateway_mac,bad,"home",scan),make_hint(2,other,key,"home",scan),make_hint(2,gateway_mac,key,"other",scan),make_hint(2,gateway_mac,key,"home",!scan)}){
+  n.receive_packet(b,-90,10);assert(n.associated());
+ }
+ auto tampered=make_hint(2,gateway_mac,key,"home",scan);tampered.back()^=1;n.receive_packet(tampered,-90,10);assert(n.associated());
+ // Reboot with a live node, without forcing a snapshot or resetting its clock.
+ assert(air.empty());sx126x::SX126x fresh;Gateway recovered;recovered.set_scan_discovery(scan);recovered.init(&fresh,key,2);recovered.set_discovery(true,true,"home");
+ auto count=restart_count;recovered.announce_restart();step(recovered,n,fresh,nr,2000,key);
+ assert(restart_count>count&&!n.associated());
+ step(recovered,n,fresh,nr,100000,key);assert(recovered.radio_associated()&&n.associated()&&radio_phy(nr)==target&&restart_count<=count+3);
+ n.receive_packet(last_restart,-90,10);assert(n.associated()); // same-epoch replay
+ n.receive_packet(make_hint(1,gateway_mac,key,"home",scan),-90,10);assert(n.associated());
+ recovered.ping();step(recovered,n,fresh,nr,4000,key);assert(recovered.state().command_status.find("Confirmed")==0);
+ lora_radio_ctrl::LoraRadio manager;text_sensor::TextSensor budget_sensor;manager.set_radio(&fresh);manager.set_gateway(&recovered);manager.set_airtime_sensor(&budget_sensor);manager.setup();manager.loop();
+ assert(budget_sensor.published==recovered.airtime_status(clock_ms)&&budget_sensor.published.find("ms remaining")!=std::string::npos);
+ std::cout<<"PASS: authenticated bounded restart hint, "<<(scan?"SCAN":"RENDEZVOUS")<<" recovery without forced snapshot, wrong key/MAC/network/mode and stale/tampered hint rejection\n";
+}
+static void test_restart_admission(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();
+ sx126x::SX126x radio;Gateway empty;empty.init(&radio,key,1);empty.announce_restart();clock_ms=1000;empty.loop();assert(air.empty());
+ SnapshotWatermark member;assert(member.restore()&&member.enroll(Header{fake_mac,1,1,0,1}));
+ Gateway g;g.init(&radio,key,2);g.set_restart_announcements(false);g.announce_restart();clock_ms+=1000;g.loop();assert(air.empty());
+ g.set_restart_announcements(true);g.deny_airtime();g.announce_restart();clock_ms+=1000;g.loop();assert(air.empty());
+ clock_ms+=31000;g.set_policy(10,36000);g.loop();assert(air.empty());
+ std::cout<<"PASS: restart hints suppressed without enrolled members, when disabled, with exhausted budget and after bounded window\n";
+}
 int main(){
  Key key{};key.fill(42);sx126x::SX126x gr,nr;sensor::Sensor sensor;sensor.state=3.8f;Gateway g;Node n;g.init(&gr,key,1);n.init(&nr,key,&sensor);
  step(g,n,gr,nr,18000,key);assert(g.state().online&&g.state().immediate&&g.state().max_power==14&&g.state().power.value==10);
@@ -340,6 +403,12 @@ int main(){
  DurableAirtimeBudget budget;budget.limit_ms=1000;assert(budget.restore("test_air",10));assert(budget.reserve(10,194));
  DurableAirtimeBudget reboot_budget;reboot_budget.limit_ms=1000;assert(reboot_budget.restore("test_air",20));assert(!reboot_budget.reserve(20,194));assert(reboot_budget.reserve(3604020,194));
  DurableAirtimeBudget broken;assert(broken.restore("test_fail",0));fail_nvs_writes=true;assert(!broken.reserve(0,194));fail_nvs_writes=false;assert(broken.reserve(0,194));
+ DurableAirtimeBudget idle;assert(idle.restore("idle_air",0));assert(idle.reserve(0,194));const auto debt=nvs_values.at("idle_air/airtime");assert(debt>0);
+ idle.refresh(3603999);assert(nvs_values.at("idle_air/airtime")==debt);
+ fail_nvs_writes=true;idle.refresh(3664000);assert(idle.remaining(3664000)==36000&&nvs_values.at("idle_air/airtime")==debt);
+ fail_nvs_writes=false;idle.refresh(3724000);assert(nvs_values.at("idle_air/airtime")==0);
+ DurableAirtimeBudget idle_reboot;assert(idle_reboot.restore("idle_air",0)&&idle_reboot.used==0);
+ std::cout<<"PASS: expired idle airtime checkpoint; failed write retains safe debt; reboot after expiry\n";
  SnapshotWatermark watermark;assert(watermark.restore());Header latest{fake_mac,99,1,0,1};fail_nvs_writes=true;assert(!watermark.commit(latest));fail_nvs_writes=false;assert(watermark.commit(latest));SnapshotWatermark restored;assert(restored.restore()&&!restored.allows(latest));latest.seq++;assert(restored.allows(latest));
  // Independent association tests use clean simulated NVS (fresh deployment).
  nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;drop_all_receipts=false;
@@ -476,6 +545,8 @@ int main(){
  j.scan=false;assert(!decode_join(encode_join(j),decoded));
  j.profile.frequency=868300000;j.profile.sf=12;assert(!decode_join(encode_join(j),decoded));
  std::cout<<"PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile\n";
+ test_restart_admission(key);test_restart_hint(key,false);test_restart_hint(key,true);
+ test_multi_restart_hint(key,false);test_multi_restart_hint(key,true);
  test_multi(key,false);test_multi(key,true);test_phy_migration(key);test_scan_profiles(key);
  test_transaction_restart(key,false,false);test_transaction_restart(key,false,true);test_transaction_restart(key,true,false);test_transaction_restart(key,true,true);
  std::cout<<"PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection\n";

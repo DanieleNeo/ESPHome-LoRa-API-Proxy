@@ -43,6 +43,7 @@ class LoraApiNode : public Component {
   int32_t migration_token_=0; uint32_t migration_lease_=0,trial_rearm_due_=0;
   bool migration_committed_=false,migration_verified_=false;
   bool pump_channel(uint32_t now);
+  void receive_restart(const lora_api_wire::Bytes &packet);
   void receive_offer(const lora_api_wire::Bytes &packet);
   void restart_discovery(uint32_t now);
   void pump_discovery(uint32_t now);

@@ -28,6 +28,7 @@ class LoraRadio : public Component {
   void choose_member(size_t index);
   void set_member_select(select::Select *s){member_select_=s;}
   void set_members_sensor(text_sensor::TextSensor *s){members_sensor_=s;}
+  void set_airtime_sensor(text_sensor::TextSensor *s){airtime_sensor_=s;}
   void set_member_action_sensor(text_sensor::TextSensor *s){member_action_sensor_=s;}
   void loop() override;
   void set_radio(sx126x::SX126x *radio){backend_.bind(radio);}
@@ -67,7 +68,9 @@ class LoraRadio : public Component {
   std::string last_members_,selected_member_mac_;
   unsigned selected_member_=0;
   text_sensor::TextSensor *migration_sensor_=nullptr;
-  std::string last_migration_,last_active_;
+  std::string last_migration_,last_active_,last_airtime_;
+  text_sensor::TextSensor *airtime_sensor_=nullptr;
+  uint32_t last_airtime_publish_=0;
   uint16_t channel_mask_=0x3ff;
   uint32_t candidate_channel_=868300, last_publish_=0;
   Profile active_,desired_;

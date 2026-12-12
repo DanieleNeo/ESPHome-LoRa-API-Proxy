@@ -25,6 +25,7 @@ NUMBERS = [
 BUTTONS = [('save_profile','LoRa apply local TX power'),('restore_defaults','LoRa restore local TX power default'),('apply_channel','LoRa apply operating channel'),('restore_channel','LoRa return to bootstrap channel'),('forget_member','LoRa forget offline member'),('apply_modulation','LoRa apply network profile')]
 TEXTS = [('profile_status','LoRa profile status'),('active_profile','LoRa active profile')]
 SCHEMA = {cv.GenerateID():cv.declare_id(Radio),cv.Required('radio_id'):cv.use_id(sx126x.SX126x),cv.Optional('max_tx_power',default=10):cv.int_range(min=-3,max=22),cv.Optional('radio_policy'):cv.All(POLICY_SCHEMA,validate_policy),cv.Optional('gateway_id'):cv.use_id(Gateway),cv.Optional('channel',default={'name':'LoRa proposed operating channel'}):select.select_schema(ProfileChannel,entity_category='config'),cv.Optional('migration_status',default={'name':'LoRa migration status'}):text_sensor.text_sensor_schema(entity_category='diagnostic')}
+SCHEMA[cv.Optional('airtime_status',default={'name':'LoRa gateway airtime budget'})]=text_sensor.text_sensor_schema(entity_category='diagnostic')
 SCHEMA[cv.Optional('member_select',default={'name':'LoRa member to forget'})]=select.select_schema(ProfileMember,entity_category='config')
 SCHEMA[cv.Optional('members',default={'name':'LoRa registered members'})]=text_sensor.text_sensor_schema(entity_category='diagnostic')
 SCHEMA[cv.Optional('member_action',default={'name':'LoRa membership action'})]=text_sensor.text_sensor_schema(entity_category='diagnostic')
@@ -64,6 +65,7 @@ async def to_code(c):
     cg.add(var.set_member_select(members))
     cg.add(var.set_members_sensor(await text_sensor.new_text_sensor(c['members'])))
     cg.add(var.set_member_action_sensor(await text_sensor.new_text_sensor(c['member_action'])))
+    cg.add(var.set_airtime_sensor(await text_sensor.new_text_sensor(c['airtime_status'])))
     migration=await text_sensor.new_text_sensor(c['migration_status'])
     cg.add(var.set_migration_sensor(migration))
     cap=c.get('radio_policy',{}).get('max_tx_power',c['max_tx_power'])

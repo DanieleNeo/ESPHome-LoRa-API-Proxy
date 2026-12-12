@@ -15,7 +15,7 @@ struct BootstrapProfile {
   return scan?scan_phy_allowed(phy(),ALL_CHANNELS,ALL_SCAN_PRESETS):phy()==Phy{};
  }
 };
-enum class JoinKind:uint8_t { Request=1, Offer=2, Confirm=3 };
+enum class JoinKind:uint8_t { Request=1, Offer=2, Confirm=3, Restart=4 };
 struct JoinMessage {
  JoinKind kind=JoinKind::Request;
  std::string network;
@@ -33,7 +33,7 @@ inline Bytes encode_join(const JoinMessage &m){
  put32(b,m.profile.frequency);put32(b,m.profile.bandwidth);b.push_back(m.profile.sf);b.push_back(m.profile.cr);b.push_back(m.profile.preamble);if(m.scan)b.push_back(1);else if(m.operating_khz){if(!m.operating_phy.fixed_modulation()){b.push_back(3);put32(b,phy_code(m.operating_phy));}else{b.push_back(2);put32(b,m.operating_khz);}}return b;
 }
 inline bool decode_join(const Bytes &b,JoinMessage &m){
- if(b.empty()||b[0]<1||b[0]>3)return false;
+ if(b.empty()||b[0]<1||b[0]>4)return false;
  JoinMessage out;out.kind=JoinKind(b[0]);size_t p=1;
  if(!getstr(b,p,out.network,31)||!valid_network(out.network)||(b.size()-p!=25&&b.size()-p!=26&&b.size()-p!=30))return false;
  std::copy_n(b.begin()+p,6,out.target.begin());p+=6;out.epoch=get32(b.data()+p);p+=4;out.sequence=get32(b.data()+p);p+=4;
@@ -42,7 +42,7 @@ inline bool decode_join(const Bytes &b,JoinMessage &m){
  if(p<b.size()){auto ext=b[p++];if(ext==1&&p==b.size())out.scan=true;else if(ext==2&&b.size()-p==4&&out.kind==JoinKind::Offer){out.operating_khz=get32(b.data()+p);if(!operating_channel(out.operating_khz))return false;}else if(ext==3&&b.size()-p==4&&out.kind==JoinKind::Offer){if(!decode_phy(get32(b.data()+p),out.operating_phy))return false;out.operating_khz=out.operating_phy.khz;}else return false;}
  if(out.operating_khz)out.operating_phy.khz=out.operating_khz;
  if(!out.profile.supported(out.scan))return false;
- if(out.kind==JoinKind::Request){if(out.target!=Mac{}||out.epoch||out.sequence)return false;}
+ if(out.kind==JoinKind::Request||out.kind==JoinKind::Restart){if(out.target!=Mac{}||out.epoch||out.sequence)return false;}
  else if(out.target==Mac{}||!out.epoch||!out.sequence)return false;
  m=std::move(out);return true;
 }

@@ -15,8 +15,18 @@ class DurableAirtimeBudget : public AirtimeBudget {
     if(debt>3600000u)return false;
     head=count=used=0;entries={};durable_=debt;
     if(debt){entries[0]={now,now,debt};count=1;used=debt;}
-    ready_=true;return true;
+    ready_=true;last_refresh_=now;return true;
   }
+  // Expire only measured powered-on time. Persist a smaller ceiling at most
+  // once per minute, including when traffic has stopped completely.
+  void refresh(uint32_t now){
+    if(!ready_||uint32_t(now-last_refresh_)<60000u)return;
+    last_refresh_=now;expire(now);
+    const uint32_t ceiling=((used+999u)/1000u)*1000u;
+    if(ceiling<durable_&&(ceiling==0||durable_-ceiling>=2000u))checkpoint(ceiling);
+  }
+  uint32_t remaining(uint32_t now){expire(now);return used<limit_ms?limit_ms-used:0;}
+  bool ready()const{return ready_;}
   bool reserve(uint32_t now,size_t length) {
     if(!ready_)return false;
     expire(now);const uint32_t cost=phy_airtime_ms(length,phy);
@@ -26,15 +36,18 @@ class DurableAirtimeBudget : public AirtimeBudget {
     // A downward checkpoint is also safe once old airtime has expired.
     const uint32_t ceiling=std::min(limit_ms,((need+999u)/1000u)*1000u);
     if(need>durable_ || durable_>ceiling+2000u){
-      nvs_handle_t h;if(nvs_open(ns_,NVS_READWRITE,&h)!=ESP_OK)return false;
-      auto e=nvs_set_u32(h,"airtime",ceiling);if(e==ESP_OK)e=nvs_commit(h);nvs_close(h);
-      if(e!=ESP_OK)return false;
-      durable_=ceiling;
+      if(!checkpoint(ceiling))return false;
     }
     return AirtimeBudget::reserve(now,length);
   }
  private:
-  const char *ns_=nullptr;uint32_t durable_=0;bool ready_=false;
+  bool checkpoint(uint32_t ceiling){
+    nvs_handle_t h;if(nvs_open(ns_,NVS_READWRITE,&h)!=ESP_OK)return false;
+    auto e=nvs_set_u32(h,"airtime",ceiling);if(e==ESP_OK)e=nvs_commit(h);nvs_close(h);
+    if(e!=ESP_OK)return false;
+    durable_=ceiling;return true;
+  }
+  const char *ns_=nullptr;uint32_t durable_=0,last_refresh_=0;bool ready_=false;
 };
 // Per-slot durable membership and replay watermark. Commit authenticated, fully validated
 // snapshots before publishing them. On reboot the same snapshot cannot restore

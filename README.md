@@ -1,6 +1,6 @@
-# ESPHome LoRa API Proxy — 0.5.1-rc5
+# ESPHome LoRa API Proxy — 0.5.1-rc6
 
-RC5 consolidates the network manager: all shared controls are staged until a single Apply, with a finite modulation catalog for SCAN mode. See [RC5 network manager, controls and qualification](docs/network-manager-051-rc5.md).
+RC6 adds bounded authenticated gateway-restart hints, idle airtime checkpointing and gateway budget diagnostics. See [RC6 qualification](docs/network-manager-051-rc6.md). RC5 consolidated the network manager: all shared controls are staged until a single Apply, with a finite modulation catalog for SCAN mode. See [RC5 network manager, controls and qualification](docs/network-manager-051-rc5.md).
 
 An experimental native ESPHome API proxy for radio-only devices. The first tested client is the Heltec Wireless Tracker. Home Assistant uses its standard ESPHome integration, without MQTT or custom HA code.
 
@@ -10,7 +10,7 @@ RC3 adds unanimous channel migration for all enrolled members (including a singl
 
 Selecting a channel or changing modulation only stages the proposal. `LoRa apply network profile` starts one bounded PREPARE / COMMIT / VERIFY / FINALIZE transaction for the complete candidate PHY. All registered nodes must participate; offline or unassociated members block migration, and a missing READY cannot initiate retuning. NVS is updated only after all members have verified the new channel. See [RC3 transaction design and limitations](docs/unanimous-migration-051-rc3.md) and [RC2 registry architecture](docs/multi-node-051-rc2.md).
 
-The 869.525 MHz field downlink failure is not resolved by RC5. See [RF investigation](docs/rf-investigation-869525.md) and [site survey roadmap](docs/site-survey-roadmap.md). RC4 was compiled and one shared PHY transaction tested with one real node; full PHY/reboot and multi-node target integration remain pending. ESPHome 2026.11.x uses synchronous TX.
+The 869.525 MHz field downlink failure is not resolved by RC6. See [RF investigation](docs/rf-investigation-869525.md) and [site survey roadmap](docs/site-survey-roadmap.md). RC4 was compiled and one shared PHY transaction tested with one real node; full PHY/reboot and multi-node target integration remain pending. ESPHome 2026.11.x uses synchronous TX.
 
 Copy `proxy.yaml` and `tracker.yaml` from the repository (or adapt them); no required packages. `*.local.yaml` are local development variants. `packages/` are optional legacy examples. Use `external_components` with a pinned Git ref for stable deployments; `refresh: always` while testing. Existing installations must keep their actual IP/fallback AP configuration. `secrets.example.yaml` lists required values. Never commit actual secrets.
 
@@ -20,7 +20,7 @@ Declare your own sensors, GPIO, automations, displays and network settings in ea
 
 ## Tests
 
-`python tests/run_host_tests.py` (C++17 compiler) and `python tests/check_distribution.py` (PyYAML). These test codec, reassembly, descriptor/compact telemetry, control messages, duplicate guard, airtime budget, protocol discovery lifecycle with a fake mDNS backend, staged profiles and a fake radio backend, and structural YAML equivalence. No target firmware build or multicast test is performed by these scripts. Run `python tests/test_policy.py` for RF policy rules, and optionally `python tests/run_transport_sim.py` on Linux with g++ and OpenSSL development headers for the actual gateway/node C++ over simulated radio and NVS. See the RC5 qualification guide for current limitations.
+`python tests/run_host_tests.py` (C++17 compiler) and `python tests/check_distribution.py` (PyYAML). These test codec, reassembly, descriptor/compact telemetry, control messages, duplicate guard, airtime budget, protocol discovery lifecycle with a fake mDNS backend, staged profiles and a fake radio backend, and structural YAML equivalence. No target firmware build or multicast test is performed by these scripts. Run `python tests/test_policy.py` for RF policy rules, and optionally `python tests/run_transport_sim.py` on Linux with g++ and OpenSSL development headers for the actual gateway/node C++ over simulated radio and NVS. See the RC6 and RC5 qualification guides for current limitations.
 
 See `docs/protocol.md`, `docs/distribution.md`, `docs/discovery.md` and `docs/roadmap.md`.
 

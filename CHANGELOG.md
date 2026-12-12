@@ -1,3 +1,9 @@
+# 0.5.1-rc6 — Restart recovery and airtime diagnostics
+
+- Bounded authenticated gateway restart hint on the committed operating PHY; same gateway MAC, strictly newer epoch, matching network/mode and normal fresh association required. Default enabled, optional `restart_announcements: false`. All traffic is charged to the existing budget. Timeout-based recovery remains intact.
+- Periodic conservative checkpoint of expired airtime debt even while idle. No credit for powered-off time; failed downward write preserves old debt. Native `LoRa gateway airtime budget` diagnostic reports gateway used/remaining milliseconds, not remote debt or RF occupancy.
+- Keep RC5 staged unified Apply, unanimous consensus, finite SCAN catalog, NVS layout and qualified PHY range. Host regressions and restart tests on both simulated TX backends; target/real multi-node qualification pending. Update both firmware builds. No mandatory YAML edits. See `docs/network-manager-051-rc6.md`.
+
 # 0.5.1-rc5 — Unified network profile and finite SCAN catalog
 
 - Stage frequency and all shared modulation parameters; one `LoRa apply network profile` transaction. No retune or NVS write on Select/Number changes. Invalid or inadmissible drafts remain editable; after an admitted transaction completes or rolls back, synchronize every shared control with the actual profile. Local power remains independent. The legacy YAML `apply_modulation` key is retained.

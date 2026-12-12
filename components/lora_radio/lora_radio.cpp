@@ -35,7 +35,7 @@ void LoraRadio::setup(){
   if(member_action_sensor_)member_action_sensor_->publish_state("Idle - No membership action");
   publish_controls();
 }
-void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.5.1-rc5: %s; %s",active_profile().c_str(),status().c_str());}
+void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.5.1-rc6: %s; %s",active_profile().c_str(),status().c_str());}
 void LoraRadio::stage(Profile p){if(!ready_)return;if(!p.valid(cap_)){error_="Invalid bootstrap profile or TX limit; change rejected";return;}desired_=p;saved_=false;error_.clear();}
 void LoraRadio::stage_frequency(float x){
  // The optional legacy Number stages the same candidate as the Select.
@@ -136,6 +136,10 @@ void LoraRadio::choose_member(size_t index){
 }
 void LoraRadio::loop(){
   auto now=millis();if(uint32_t(now-last_publish_)<250)return;last_publish_=now;
+  if(gateway_&&airtime_sensor_&&(last_airtime_.empty()||uint32_t(now-last_airtime_publish_)>=10000u)){
+    last_airtime_publish_=now;auto value=gateway_->airtime_status(now);
+    if(value!=last_airtime_){last_airtime_=value;airtime_sensor_->publish_state(value);}
+  }
   auto migration=gateway_?gateway_->migration_status():"Gateway not linked";
   auto active=active_profile();
   if(gateway_&&members_sensor_){auto members=gateway_->membership_summary();if(members!=last_members_){last_members_=members;members_sensor_->publish_state(members);}}

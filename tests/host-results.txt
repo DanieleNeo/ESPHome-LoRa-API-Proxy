@@ -1,3 +1,5 @@
+RC6 host qualification (simulated radio/NVS; not ESPHome target build)
+
 PASS: GNSS fix guard, codec, malformed/truncated data, duplicate IDs, header/nonce, reassembly, replay in RAM, timeout, API dispatch and framing
 PASS: mDNS record validation, publish, no duplicate, add/remove failure retry, DHCP/name change, service loss, offline/recovery (fake backend)
 PASS: profile bounds, encoding, local-only apply, failed backend, diagnostic IDs and availability
@@ -10,6 +12,7 @@ PASS: Python/C++ SCAN preset parity
 PASS: proxy standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: tracker standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: no required packages; legacy package files still available
+PASS: expired idle airtime checkpoint; failed write retains safe debt; reboot after expiry
 PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel verification receipt recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration
 PASS: native Select overload compatibility, startup index zero and member selection reset
 PASS: invalid combined draft remains editable; unchanged profile Apply causes no TX or NVS write
@@ -17,6 +20,11 @@ PASS: staged Select and explicit Apply, no-op selection, busy guard, success and
 PASS: new-channel downlink loss reproduced (VERIFY lost); RX re-arm, automatic recovery and selector rollback
 PASS: SCAN discovery on saved non-bootstrap channel without gateway windows; ping, migration, rollback to previous verified channel, restart and mode mismatch rejection
 PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile
+PASS: restart hints suppressed without enrolled members, when disabled, with exhausted budget and after bounded window
+PASS: authenticated bounded restart hint, RENDEZVOUS recovery without forced snapshot, wrong key/MAC/network/mode and stale/tampered hint rejection
+PASS: authenticated bounded restart hint, SCAN recovery without forced snapshot, wrong key/MAC/network/mode and stale/tampered hint rejection
+PASS: two-node RENDEZVOUS restart broadcast and independent reassociation without forced snapshots (180000 simulated ms)
+PASS: two-node SCAN restart broadcast and independent reassociation without forced snapshots (6000 simulated ms)
 PASS: three-node RENDEZVOUS enrollment, independent telemetry/keys/commands, stable API ports, unanimous prepare/commit/verify/finalize, rejection, offline member, reboot and explicit removal
 PASS: three-node SCAN enrollment, independent telemetry/keys/commands, stable API ports, unanimous prepare/commit/verify/finalize, rejection, offline member, reboot and explicit removal
 PASS: three-node shared PHY migration, combined frequency/SF/BW/CR/preamble changes, rendezvous handoff, failed VERIFY rollback, durable restore and bootstrap return
@@ -27,6 +35,7 @@ PASS: SCAN new peers on operating channel and gateway reboot before durable migr
 PASS: SCAN new peers on operating channel and gateway reboot after durable migration decision
 PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend legacy synchronous
+PASS: expired idle airtime checkpoint; failed write retains safe debt; reboot after expiry
 PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel verification receipt recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration
 PASS: native Select overload compatibility, startup index zero and member selection reset
 PASS: invalid combined draft remains editable; unchanged profile Apply causes no TX or NVS write
@@ -34,6 +43,11 @@ PASS: staged Select and explicit Apply, no-op selection, busy guard, success and
 PASS: new-channel downlink loss reproduced (VERIFY lost); RX re-arm, automatic recovery and selector rollback
 PASS: SCAN discovery on saved non-bootstrap channel without gateway windows; ping, migration, rollback to previous verified channel, restart and mode mismatch rejection
 PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile
+PASS: restart hints suppressed without enrolled members, when disabled, with exhausted budget and after bounded window
+PASS: authenticated bounded restart hint, RENDEZVOUS recovery without forced snapshot, wrong key/MAC/network/mode and stale/tampered hint rejection
+PASS: authenticated bounded restart hint, SCAN recovery without forced snapshot, wrong key/MAC/network/mode and stale/tampered hint rejection
+PASS: two-node RENDEZVOUS restart broadcast and independent reassociation without forced snapshots (42000 simulated ms)
+PASS: two-node SCAN restart broadcast and independent reassociation without forced snapshots (16000 simulated ms)
 PASS: three-node RENDEZVOUS enrollment, independent telemetry/keys/commands, stable API ports, unanimous prepare/commit/verify/finalize, rejection, offline member, reboot and explicit removal
 PASS: three-node SCAN enrollment, independent telemetry/keys/commands, stable API ports, unanimous prepare/commit/verify/finalize, rejection, offline member, reboot and explicit removal
 PASS: three-node shared PHY migration, combined frequency/SF/BW/CR/preamble changes, rendezvous handoff, failed VERIFY rollback, durable restore and bootstrap return
@@ -44,4 +58,4 @@ PASS: SCAN new peers on operating channel and gateway reboot before durable migr
 PASS: SCAN new peers on operating channel and gateway reboot after durable migration decision
 PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend native async
-PASS: Python source syntax
+PASS: Python AST, no deleted files, exact cumulative patch reconstruction

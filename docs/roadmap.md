@@ -14,7 +14,8 @@
 - 0.5.1-rc3: unanimous PREPARE/COMMIT/VERIFY/FINALIZE and durable reconciliation; explicit offline membership removal, authenticated rendezvous handoff, all registered members including offline nodes. See [RC3](unanimous-migration-051-rc3.md). Target and multi-node RF qualification pending.
 - 0.5.1-rc4: qualified shared modulation migration (SF7–9/BW125–250/CR4/5–4/8/P8–32) in RENDEZVOUS, profile-aware airtime and retry deadlines; host tests pass; user logs confirm target build and one shared PHY migration, all profiles and non-default PHY reboot not yet qualified. SCAN still fixed modulation. See [RC4](phy-migration-051-rc4.md).
 - 0.5.1-rc5: unify shared profile Apply, remove Select auto-apply, finite configurable SCAN catalog with preferred-PHY recovery and full PHY diagnostics. See [RC5](network-manager-051-rc5.md).
-- 0.5.1: complete hardware qualification of the network manager, evaluate wider PHY bounds and faster authenticated reboot announcements. A single transceiver cannot listen to both channels simultaneously.
+- 0.5.1-rc6: bounded authenticated restart hints, idle airtime checkpoint and gateway budget diagnostics; both simulated TX backends pass. See [RC6](network-manager-051-rc6.md).
+- 0.5.1: complete hardware qualification of the network manager; wider PHY bounds remain an optional later qualification. A single transceiver cannot listen to both channels simultaneously.
 - 0.5.2: passive spectrum analyzer and channel survey, optional independent probe.
 - 0.5.3: passive network survey and protocol detection for LoRa API Proxy, Meshtastic and MeshCore; see [site survey roadmap](site-survey-roadmap.md).
 - 0.6.0: automatic discovery of non-internal ESPHome entities and selected actuator types, confirmed command results.

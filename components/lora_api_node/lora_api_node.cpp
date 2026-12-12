@@ -16,7 +16,7 @@ void LoraApiNode::setup(){
  nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READONLY,&h)==ESP_OK){uint32_t val=0;if(nvs_get_u32(h,"settings",&val)==ESP_OK){int32_t p=int32_t(val&255)-3;uint32_t t=val>>8;if(valid_operation(Operation::Power,p)&&p<=max_power_&&t>=MIN_INTERVAL&&t<=MAX_INTERVAL){power_=int8_t(p);interval_=t;}}nvs_close(h);}
  radio_->set_rx_start(true);radio_->set_pa_power(power_);radio_->configure();
  if(radio_->is_failed()){mark_failed();return;}
- next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.5.1-rc5 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
+ next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.5.1-rc6 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
 }
 // Store interval and power together in one committed NVS value to avoid partially saved settings.
 bool LoraApiNode::save_settings(int8_t power,uint32_t interval){nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READWRITE,&h)!=ESP_OK)return false;auto e=nvs_set_u32(h,"settings",(interval<<8)|uint32_t(int(power)+3));if(e==ESP_OK)e=nvs_commit(h);nvs_close(h);return e==ESP_OK;}
@@ -28,7 +28,7 @@ void LoraApiNode::receive_packet(const std::vector<uint8_t>&packet,float rssi,fl
  if(is_failed()||sending_||tx_.busy()){if(trial)ESP_LOGW(TAG,"Trial RX ignored: local TX in progress or failed component");return;}
  Header h;Key k;Bytes b;Control c;
  if(!parse_header(packet,h)||h.count!=1){if(trial)ESP_LOGW(TAG,"Trial RX ignored: header/fragment");return;}
- if(h.version==DISCOVERY_VERSION){receive_offer(packet);return;}
+ if(h.version==DISCOVERY_VERSION){if(join_state_==JoinState::Associated)receive_restart(packet);else receive_offer(packet);return;}
  if(h.version!=CONTROL_VERSION){if(trial)ESP_LOGD(TAG,"Trial RX ignored: not control");return;}
  if(discovery_enabled_){if(join_state_!=JoinState::Associated||!association_.gateway_matches(h)){if(trial)ESP_LOGW(TAG,"Trial RX rejected: session/peer");return;}k=association_.down;}
  else if(!control_key(key_,h.mac,true,k))return;
@@ -95,6 +95,19 @@ void LoraApiNode::restart_discovery(uint32_t now){
  receipt_packet_.clear();command_receipt_.clear();force_full_=true;
  join_due_=now+1000+retry_jitter(mac_,boot_,control_seq_,0);
  ESP_LOGI(TAG,"Searching LoRa network %s; mode %s, current %u kHz",network_.c_str(),scan_discovery_?"SCAN":"RENDEZVOUS",unsigned(active_channel_));
+}
+// Only a newer authenticated epoch of the currently associated gateway can
+// invalidate this session. A beacon never installs keys or changes the PHY.
+void LoraApiNode::receive_restart(const Bytes &packet){
+ if(!discovery_enabled_||!association_.valid)return;
+ Header h;Key k;Bytes raw;JoinMessage m;
+ if(!parse_header(packet,h)||h.version!=DISCOVERY_VERSION||h.count!=1||
+    h.mac!=association_.offer.mac||h.boot<=association_.offer.boot||
+    !discovery_key(key_,h.mac,true,k)||!unseal(k,packet,h,raw)||!decode_join(raw,m)||
+    m.kind!=JoinKind::Restart||m.network!=network_||m.scan!=scan_discovery_||
+    m.profile.phy()!=(scan_discovery_?active_phy_:Phy{}))return;
+ ESP_LOGI(TAG,"Authenticated gateway restart: epoch %u -> %u; rediscovering",unsigned(association_.offer.boot),unsigned(h.boot));
+ restart_discovery(millis()+8*retry_jitter(mac_,boot_,h.seq,1));
 }
 void LoraApiNode::receive_offer(const Bytes &packet){
  if(!discovery_enabled_||join_state_!=JoinState::WaitOffer)return;
@@ -192,6 +205,7 @@ void LoraApiNode::loop(){
  finish_tx();
  if(is_failed()||tx_.busy())return;
  uint32_t now=millis();
+ budget_.refresh(now);
  if(pump_channel(now))return;
  if(discovery_enabled_&&join_state_!=JoinState::Associated){pump_discovery(now);return;}
  // A receipt takes priority over new telemetry. Never transmit from the receive callback.
@@ -240,5 +254,5 @@ void LoraApiNode::loop(){
  if(!budget_.reserve(now,packet.size())){ESP_LOGW(TAG,"Snapshot duty budget exhausted");sending_=false;return;}
  if(tx_.start(radio_,packet)){tx_kind_=TxKind::Snapshot;finish_tx();}else next_part_=now+100;
 }
-void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.5.1-rc5: %s (%u numeric sensors), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s",discovery_enabled_?"enabled":"legacy",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str());}
+void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.5.1-rc6: %s (%u numeric sensors), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s",discovery_enabled_?"enabled":"legacy",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str());}
 }

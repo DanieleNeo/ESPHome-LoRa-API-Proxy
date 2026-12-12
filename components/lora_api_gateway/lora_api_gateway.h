@@ -20,6 +20,7 @@ class LoraApiGateway : public Component {
   LoraApiGateway();
   ~LoraApiGateway();
   void set_discovery(bool enabled,bool required,const std::string &network){discovery_enabled_=enabled;require_association_=required;network_=network;}
+  void set_restart_announcements(bool enabled){restart_announcements_=enabled;}
   void set_scan_discovery(bool scan){scan_discovery_=scan;}
   bool radio_associated() const {for(unsigned i=0;i<MAX_NODES;++i)if(radio_associated(i))return true;return false;}
   void set_channel_mask(uint16_t m){channel_mask_=m;}
@@ -30,6 +31,7 @@ class LoraApiGateway : public Component {
   bool request_channel(uint32_t khz);
   bool request_profile(const lora_api_wire::Phy &p);
   lora_api_wire::Phy active_phy()const{return active_phy_;}
+  std::string airtime_status(uint32_t now);
   bool scan_mode()const{return scan_discovery_;}
   bool forget_node(unsigned slot);
   std::string member_identity(unsigned slot)const;
@@ -57,7 +59,7 @@ class LoraApiGateway : public Component {
   void setup() override;void loop() override;void dump_config() override;
   float get_setup_priority() const override{return setup_priority::AFTER_WIFI;}
  protected:
-  enum class TxKind { None, Response, Command, JoinOffer };
+  enum class TxKind { None, Response, Command, JoinOffer, Restart };
   TxKind tx_kind_=TxKind::None;
   bool rx_guard_active_=false;
   uint32_t rx_guard_until_=0,tx_started_=0,tx_seq_=0, trial_tx_started_=0;
@@ -87,6 +89,12 @@ class LoraApiGateway : public Component {
   uint32_t previous_channel_=lora_api_wire::BOOTSTRAP_KHZ;
   void receive_join(const lora_api_wire::Bytes &packet,uint32_t now);
   void pump_join(uint32_t now);
+  void arm_restart_announcements();
+  void pump_restart_announcement(uint32_t now);
+  bool restart_announcements_=true;
+  lora_api_wire::Bytes restart_packet_;
+  unsigned restart_remaining_=0;
+  uint32_t restart_started_=0,restart_due_=0;
   bool discovery_enabled_=true,require_association_=false;
   std::string network_="home";
   void close_node(unsigned node);
