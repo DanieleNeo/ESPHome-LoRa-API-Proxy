@@ -27,7 +27,7 @@ def validate_hardware(c, policy):
                 'payload_length':0, 'sync_value':[0x14,0x24]}
     for key, value in expected.items():
         if radio.get(key) != value:
-            raise cv.Invalid(f'LoRa 0.4.1 requires bootstrap {key}: {value!r}')
+            raise cv.Invalid(f'LoRa 0.4.2 requires bootstrap {key}: {value!r}')
     if str(radio.get('hw_version', '')).lower() == 'sx1261' and policy['hardware_max_tx_power'] > 15:
         raise cv.Invalid('SX1261 hardware limit is 15 dBm')
     return c

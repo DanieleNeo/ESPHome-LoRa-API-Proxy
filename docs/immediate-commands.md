@@ -1,5 +1,7 @@
 # 0.4.1 — Immediate downlink and local RF policies
 
+> For subsequent transport hardening and upgrade instructions, see [0.4.2](transport-042.md).
+
 ## Upgrade from 0.4.0
 
 The 0.4.0 gateway and node were exercised on ESPHome 2026.11.3 / ESP-IDF 5.5.6. This release adds independent authenticated downlinks while preserving the original API keys, entity IDs, GPIO, credentials, bootstrap modulation and NVS settings. It is a host-tested hardware candidate, not an ESP32 qualification.

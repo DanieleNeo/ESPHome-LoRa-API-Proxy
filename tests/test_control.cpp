@@ -20,7 +20,8 @@ int main(){
  auto changed=descriptor;changed.fields[0].name="Different";assert(!decode_values(b,changed,out));b.push_back(0);assert(!decode_values(b,descriptor,out));
  // A missing fragment is recovered by retransmitting the identical message; completed duplicates are not reapplied.
  Assembly a;Bytes joined,chunk(CHUNK,1),tail(5,2);Header f{node,5,10,1,2};assert(!a.accept(f,tail,1,joined));f.index=0;assert(a.accept(f,chunk,1000,joined));assert(!a.accept(f,chunk,2000,joined));
- AirtimeBudget budget;unsigned count=0;while(budget.reserve(100,194))++count;assert(count>0&&budget.used<=36000&&!budget.reserve(3599999,194));assert(budget.reserve(3600100,194));assert(airtime_ms(194)>300&&airtime_ms(194)<350);
+ Assembly expired;f.seq=11;f.index=1;assert(!expired.accept(f,tail,1,joined));f.index=0;assert(!expired.accept(f,chunk,31001,joined));f.index=1;assert(expired.accept(f,tail,31002,joined));
+ AirtimeBudget budget;unsigned count=0;while(budget.reserve(100,194))++count;assert(count>0&&budget.used<=36000&&!budget.reserve(3599999,194));assert(budget.reserve(3601100,194));assert(airtime_ms(194)>300&&airtime_ms(194)<350);
  p::Node n;p::init_controls(n);n.bidirectional=true;assert(p::entities(n).size()==5&&p::states(n).size()==3);p::Bytes command;p::fixed_field(command,1,n.power.key);p::float_field(command,2,-3);uint32_t key;float v;assert(p::parse_command({51,command},key,v)&&key==n.power.key&&v==-3);command.clear();p::fixed_field(command,1,n.power.key);assert(p::parse_command({51,command},key,v)&&v==0);p::uint_field(command,3,1);assert(!p::parse_command({51,command},key,v));
  std::cout<<"PASS: control/receipt codec, bounds, duplicate/replay guard, descriptor recovery, compact states, airtime budget, native Number/Button/Text messages\n";
 }

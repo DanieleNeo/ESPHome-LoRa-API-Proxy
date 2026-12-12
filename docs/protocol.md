@@ -23,3 +23,7 @@ The v2 header and key derivation remain unchanged. Control plaintext type 1 is 2
 Receipt type 2 retains the 29-byte legacy form. The 33-byte extended form appends four bytes: capability extension marker `2`, signed effective TX cap, unsigned configured hardware ceiling, policy code (0 EU868, 1 LICENSED, 2 LABORATORY). The receipt correlates the gateway MAC, gateway boot epoch and gateway frame sequence; the receipt's own header binds the node MAC, boot epoch and receipt sequence. Retries reuse identical authenticated ciphertext. Legacy receipts do not advertise immediate command capability. The new gateway decodes both formats; the old gateway does not understand the extended receipt.
 
 See [immediate-commands.md](immediate-commands.md) for scheduling, session boundaries, capability validation, uncertainty handling, and remaining limitations.
+
+## 0.4.2 transport hardening
+
+No wire-format change from 0.4.1. See [transport consolidation](transport-042.md) for completion-based timing, durable airtime and snapshot watermark, and the recovery rules.

@@ -85,6 +85,8 @@ LoraApiGateway::~LoraApiGateway(){clients_.clear();for(int fd:listeners_)if(fd>=
 // The physical ESPHome API remains on 6053; this listener serves the virtual node only.
 void LoraApiGateway::setup(){
   if(std::all_of(key_.begin(),key_.end(),[](uint8_t v){return v==0;})){mark_failed();return;}context_.set_psk(key_.data());
+  if(!replay_.restore()||!budget_.restore("lap_gw_air",millis())){ESP_LOGE(TAG,"Cannot restore durable radio state");mark_failed();return;}
+  ESP_LOGI(TAG,"Restored airtime debt: %u ms",unsigned(budget_.used));
   auto &n=nodes_[0];n.port=base_port_;n.timeout_ms=420000;
   int fd=::socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);int one=1;
   sockaddr_in addr{};addr.sin_family=AF_INET;addr.sin_port=htons(n.port);addr.sin_addr.s_addr=htonl(INADDR_ANY);
@@ -97,6 +99,7 @@ void LoraApiGateway::setup(){
 // Receive path: parse, authenticate, reassemble, validate schema, publish cached state.
 // Radio operations are scheduled later in loop(), outside the packet callback.
 void LoraApiGateway::receive_packet(const std::vector<uint8_t>&packet,float rssi,float snr){
+  finish_tx();
   if(is_failed())return;
   using namespace lora_api_wire;
   Header h; lora_api_wire::Bytes plain,joined;
@@ -108,7 +111,7 @@ void LoraApiGateway::receive_packet(const std::vector<uint8_t>&packet,float rssi
   if(control_ready_&&h.index+1==h.count&&same_message(h,snapshot_header_)&&!response_packet_.empty()&&uint32_t(now-nodes_[0].last_rx)<30000u){
     if(!response_confirmed_&&attempts_<5){response_pending_=true;response_due_=now+250;}return;
   }
-  if(!assembly_.accept(h,plain,now,joined))return;
+  if(!replay_.allows(h)||!assembly_.accept(h,plain,now,joined))return;
   Snapshot snap;bool modern=false;
   if(is_compact(joined)){if(h.mac!=snapshot_header_.mac||h.boot!=snapshot_header_.boot||!decode_values(joined,descriptor_,snap)){ESP_LOGD(TAG,"Compact update without matching descriptor; waiting for full snapshot");return;}modern=true;}
   else if(!decode_snapshot(joined,snap,modern))return;
@@ -117,6 +120,7 @@ void LoraApiGateway::receive_packet(const std::vector<uint8_t>&packet,float rssi
   for(const auto &f:snap.fields){Entity e;e.id=f.id;e.name=f.name;e.unit=f.unit;e.device_class=f.cls;e.key=entity_key(f.id);e.decimals=f.decimals;e.timeout_ms=n.timeout_ms;if(!e.key||!keys.insert(e.key).second)return;proposed.push_back(std::move(e));}
   if(modern){for(const char *id:{"proxy_tx_power","proxy_tx_interval","proxy_request_snapshot","proxy_command_status","proxy_ping","proxy_command_rtt"})if(!keys.insert(entity_key(id)).second){ESP_LOGW(TAG,"Reserved control ID collision");return;}}
   append_link_diagnostics(proposed,keys,modern);
+  if(!replay_.commit(h)){ESP_LOGE(TAG,"Cannot commit snapshot replay watermark; state rejected");return;}
   // Reconnect only when the advertised entity schema changes; keep entity IDs stable.
   bool schema=n.bidirectional!=modern||n.name!=snap.name||n.friendly!=snap.friendly||n.sensors.size()!=proposed.size();
   if(!schema)for(size_t i=0;i<proposed.size();i++){auto &a=n.sensors[i];auto &b=proposed[i];if(a.id!=b.id||a.name!=b.name||a.unit!=b.unit||a.device_class!=b.device_class||a.decimals!=b.decimals||a.diagnostic!=b.diagnostic){schema=true;break;}}
@@ -203,21 +207,34 @@ void LoraApiGateway::receive_receipt(const lora_api_wire::Bytes &packet,uint32_t
   else ESP_LOGD(TAG,"Snapshot ACK confirmed; downlink RSSI %.1f SNR %.1f",r.rssi,r.snr);
   inflight_=Operation::None;
 }
+// The timer starts at TX completion. Ignore completions from a superseded slot.
+void LoraApiGateway::finish_tx(){
+  int result;if(!tx_.take(result))return;
+  const auto kind=tx_kind_;tx_kind_=TxKind::None;
+  if(kind==TxKind::Response&&tx_seq_==response_header_.seq){
+    ESP_LOGD(TAG,"Downlink %u attempt %u result %d",unsigned(tx_seq_),attempts_,result);
+    response_pending_=!response_confirmed_&&attempts_<3;response_due_=millis()+2500+lora_api_wire::retry_jitter(gateway_mac_,gateway_epoch_,tx_seq_,attempts_);
+  }else if(kind==TxKind::Command&&tx_seq_==command_header_.seq){
+    ESP_LOGD(TAG,"Immediate downlink %u attempt %u result %d",unsigned(tx_seq_),command_attempts_,result);
+    command_due_=millis()+1500u+command_attempts_*350u+lora_api_wire::retry_jitter(gateway_mac_,gateway_epoch_,tx_seq_,command_attempts_);
+  }
+}
 void LoraApiGateway::pump_response(uint32_t now){
+  if(tx_.busy())return;
   if(!response_pending_){if(inflight_!=lora_api_wire::Operation::None&&!response_confirmed_&&uint32_t(now-response_due_)<0x80000000u){ESP_LOGW(TAG,"Command unconfirmed after retries");nodes_[0].status("Unconfirmed");inflight_=lora_api_wire::Operation::None;}return;}
   if(int32_t(now-response_due_)<0)return;
   if(!nodes_[0].online||!radio_||attempts_>=5||uint32_t(now-nodes_[0].last_rx)>30000u){response_pending_=false;if(inflight_!=lora_api_wire::Operation::None)nodes_[0].status("Unconfirmed");inflight_=lora_api_wire::Operation::None;return;}
+  if(!tx_.ready(radio_))return;
   if(!budget_.reserve(now,response_packet_.size())){response_pending_=false;if(inflight_!=lora_api_wire::Operation::None)nodes_[0].status("Duty budget exhausted");inflight_=lora_api_wire::Operation::None;ESP_LOGW(TAG,"Downlink duty budget exhausted");return;}
-  ++attempts_;auto result=radio_->transmit_packet(response_packet_.data(),response_packet_.size());
-  ESP_LOGD(TAG,"Downlink %u attempt %u result %d",unsigned(response_header_.seq),attempts_,int(result));
-  response_pending_=!response_confirmed_&&attempts_<3;
-  response_due_=millis()+2500;
+  if(!tx_.start(radio_,response_packet_)){response_due_=now+100;return;}
+  ++attempts_;tx_kind_=TxKind::Response;tx_seq_=response_header_.seq;finish_tx();
 }
 void LoraApiGateway::clear_commands(){commands_.clear();command_packet_.clear();active_command_=lora_api_wire::Operation::None;}
 void LoraApiGateway::pump_command(uint32_t now){
   using namespace lora_api_wire;
   auto &n=nodes_[0];
   if(!n.online||!n.immediate||!control_ready_||!radio_){if(!commands_.empty()||!command_packet_.empty())n.status("Node unavailable");clear_commands();return;}
+  if(tx_.busy())return;
   // ACKs and an active fragmented uplink have priority. SX1262 is half duplex.
   if(response_pending_||(!response_packet_.empty()&&!response_confirmed_&&int32_t(now-response_due_)<0)||
      (assembly_.bound&&!assembly_.finished&&uint32_t(now-assembly_.last)<10000u))return;
@@ -234,18 +251,19 @@ void LoraApiGateway::pump_command(uint32_t now){
   }
   if(int32_t(now-command_due_)<0)return;
   if(command_attempts_>=3||uint32_t(now-command_started_)>30000u){n.status("Command unconfirmed");command_packet_.clear();active_command_=Operation::None;return;}
+  if(!tx_.ready(radio_))return;
   if(!budget_.reserve(now,command_packet_.size())){n.status("Duty budget exhausted");command_packet_.clear();active_command_=Operation::None;return;}
+  if(!tx_.start(radio_,command_packet_)){command_due_=now+100;return;}
   ++command_attempts_;n.status("Awaiting immediate confirmation");
-  auto result=radio_->transmit_packet(command_packet_.data(),command_packet_.size());
-  ESP_LOGD(TAG,"Immediate downlink %u attempt %u result %d",unsigned(command_header_.seq),command_attempts_,int(result));
-  // Retry exactly the same authenticated packet: the receiver will return a cached receipt.
-  command_due_=millis()+1500u+command_attempts_*350u;
+  tx_kind_=TxKind::Command;tx_seq_=command_header_.seq;finish_tx();
 }
-void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.4.1: virtual TCP %u, dynamic sensor registry, mDNS %s; duty budget %u ms/h",base_port_,mdns_discovery_?"enabled":"disabled",unsigned(budget_.limit_ms));}
+void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.4.2: virtual TCP %u, dynamic sensor registry, mDNS %s; duty budget %u ms/h",base_port_,mdns_discovery_?"enabled":"disabled",unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime and snapshot watermark",lora_api_wire::RadioTx::mode());}
 void LoraApiGateway::close_node(unsigned node){for(auto &c:clients_)if(c->index==node)c->dead=true;}
 // Cooperative ESPHome loop: LAN clients, then radio scheduling and dirty-state fan-out.
-// The native 2026.11 radio TX call itself is synchronous.
+// Native async is used when available; the legacy driver still blocks during airtime.
 void LoraApiGateway::loop(){
+  if(is_failed())return;
+  finish_tx();
   const auto now=millis();
   for(unsigned i=0;i<nodes_.size();i++){
     auto &n=nodes_[i];n.expire(now);n.command_rtt.expire(now);if(!n.online){close_node(i);n.power.received=false;n.interval.received=false;if(queued_!=lora_api_wire::Operation::None){queued_=lora_api_wire::Operation::None;n.status("Node offline");}}

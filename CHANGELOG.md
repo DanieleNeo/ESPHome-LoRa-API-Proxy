@@ -1,3 +1,13 @@
+# 0.4.2 — Transport consolidation (hardware candidate)
+
+- Unified TX admission/completion scheduling. New native SX126x async API supported conditionally; ESPHome 2026.11.x retains its synchronous backend.
+- Preserve protocol v1/v2 and existing configuration/entity IDs. Accept newer borrowed packet views.
+- Durable airtime ceiling in NVS, conservative restored debt, coalesced writes and TX admission guard.
+- Durable single-node snapshot replay watermark; commit validated snapshots before publication, reject previous sequences after gateway restart.
+- Retry jitter, incomplete-assembly retry after timeout, busy-radio deferral and completion-based deadlines.
+- Expanded host transport simulation for both driver APIs, including BUSY, failed TX completion and persistence failure cases. Real hardware qualification pending.
+- See `docs/transport-042.md` for migration, endurance and remaining limitations.
+
 # 0.4.1 — Immediate downlink and RF policies (hardware candidate)
 
 - Independent authenticated downlink for always-listening nodes; bounded FIFO (four pending plus one active), three attempts, receipt correlation and timeout reporting. Legacy 0.4.0 nodes retain piggyback behavior.

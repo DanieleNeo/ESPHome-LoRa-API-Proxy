@@ -25,17 +25,23 @@ inline bool is_compact(const Bytes &b){return b.size()>=2&&b[0]==0&&b[1]==0;}
 inline bool encode_values(const Snapshot &s,Bytes &b){auto h=schema_fingerprint(s);if(!h)return false;b={0,0};put32(b,h);b.push_back(uint8_t(s.fields.size()));for(auto &f:s.fields)put_float(b,f.value);return true;}
 inline bool decode_values(const Bytes &b,const Snapshot &descriptor,Snapshot &out){if(!is_compact(b)||b.size()<7||b[6]!=descriptor.fields.size()||b.size()!=7+4*descriptor.fields.size()||get32(b.data()+2)!=schema_fingerprint(descriptor))return false;out=descriptor;for(size_t i=0;i<out.fields.size();++i){float f=get_float(b.data()+7+i*4);out.fields[i].value=std::isfinite(f)?f:NAN;}return true;}
 inline bool same_message(const Header &a,const Header &b){return a.mac==b.mac&&a.boot==b.boot&&a.seq==b.seq;}
+// Small deterministic jitter spreads retries between independently timed peers.
+// This is not a cryptographic random source and does not change packet identity.
+inline uint32_t retry_jitter(const Mac &mac,uint32_t epoch,uint32_t seq,unsigned attempt){
+ uint32_t h=2166136261u;for(auto v:mac){h^=v;h*=16777619u;}
+ h=(h^epoch)*16777619u;h=(h^seq)*16777619u;h=(h^attempt)*16777619u;return h%251u;
+}
 // Conservative rolling-hour duty budget for the fixed 868.3 MHz SF7 BW125 CR4/5 profile.
-// A reboot clears this RAM ledger; repeated deliberate reboots must not be used to bypass it.
+// DurableAirtimeBudget checkpoints a conservative ceiling for this RAM ledger.
 inline uint32_t airtime_ms(size_t length){const int num=int(8*length)+16;return uint32_t(std::ceil((12.25+8+5*std::ceil(double(num)/28))*1.024))+10;}
 struct AirtimeBudget {
- // Aggregate into one-minute buckets. A bucket expires one hour after its LAST TX,
- // which is conservative by at most one minute, including across millis() wrap.
+ // Aggregate into one-minute buckets. A one-second guard covers airtime after
+ // reservation (the fixed profile sends each frame in less than one second).
  struct Entry{uint32_t first=0,last=0,ms=0;};
  std::array<Entry,62> entries{};size_t head=0,count=0;uint32_t used=0,limit_ms=36000;
+ void expire(uint32_t now){while(count&&uint32_t(now-entries[head].last)>=3601000u){used-=entries[head].ms;head=(head+1)%entries.size();--count;}}
  bool reserve(uint32_t now,size_t length){
-  if(limit_ms>=3600000u)return true; // explicit authorized/laboratory unrestricted airtime
-  while(count&&uint32_t(now-entries[head].last)>=3600000u){used-=entries[head].ms;head=(head+1)%entries.size();--count;}
+  expire(now);
   const auto cost=airtime_ms(length);
   if(used+cost>limit_ms)return false;
   if(count){auto &tail=entries[(head+count-1)%entries.size()];if(uint32_t(now-tail.first)<60000u){tail.last=now;tail.ms+=cost;used+=cost;return true;}}

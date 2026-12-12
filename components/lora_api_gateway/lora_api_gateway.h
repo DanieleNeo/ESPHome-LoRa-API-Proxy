@@ -4,6 +4,8 @@
 #include "esphome/components/lora_api_wire/crypto.h"
 #include "proxy_protocol.h"
 #include "esphome/components/lora_api_wire/control.h"
+#include "esphome/components/lora_api_wire/radio_tx.h"
+#include "esphome/components/lora_api_wire/durable_transport.h"
 #include "esphome/components/sx126x/sx126x.h"
 #include "mdns_registry.h"
 #include <array>
@@ -31,9 +33,16 @@ class LoraApiGateway : public Component {
   unsigned client_count() const{return clients_.size();}
   bool mdns_published() const{return mdns_registry_.published();}
   void receive_packet(const std::vector<uint8_t>&packet,float rssi,float snr);
+  // ByteView in newer ESPHome is borrowed; copy before entering the common decoder.
+  template<class Packet> void receive_packet(const Packet &packet,float rssi,float snr){receive_packet(std::vector<uint8_t>(packet.begin(),packet.end()),rssi,snr);}
   void setup() override;void loop() override;void dump_config() override;
   float get_setup_priority() const override{return setup_priority::AFTER_WIFI;}
  protected:
+  enum class TxKind { None, Response, Command };
+  TxKind tx_kind_=TxKind::None;
+  uint32_t tx_seq_=0;
+  lora_api_wire::SnapshotWatermark replay_;
+  void finish_tx();
   void close_node(unsigned node);
   void prepare_response(const lora_api_wire::Header &h,uint32_t now);
   void receive_receipt(const lora_api_wire::Bytes &packet,uint32_t now);
@@ -53,7 +62,8 @@ class LoraApiGateway : public Component {
   lora_api_wire::Snapshot descriptor_;
   lora_api_wire::Header snapshot_header_{},response_header_{};
   lora_api_wire::Bytes response_packet_;
-  lora_api_wire::AirtimeBudget budget_;
+  lora_api_wire::DurableAirtimeBudget budget_;
+  lora_api_wire::RadioTx tx_;
   lora_api_wire::Operation queued_=lora_api_wire::Operation::None,inflight_=lora_api_wire::Operation::None;
   int32_t queued_value_=0;
   uint32_t gateway_epoch_=0,control_seq_=0,response_due_=0,queued_at_=0;

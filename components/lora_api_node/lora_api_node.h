@@ -5,6 +5,8 @@
 #include "esphome/components/lora_api_wire/crypto.h"
 #include "nmea_fix.h"
 #include "esphome/components/lora_api_wire/control.h"
+#include "esphome/components/lora_api_wire/radio_tx.h"
+#include "esphome/components/lora_api_wire/durable_transport.h"
 namespace esphome::lora_api_node {
 class LoraApiNode : public Component {
  public:
@@ -14,10 +16,15 @@ class LoraApiNode : public Component {
   void set_key_byte(unsigned i,uint8_t v){if(i<key_.size())key_[i]=v;}
   void add_sensor(sensor::Sensor *s,const std::string &id,const std::string &name,const std::string &unit,const std::string &cls,unsigned decimals){sources_.push_back(s);snapshot_.fields.push_back({id,name,unit,cls,uint8_t(decimals),NAN});}
   void receive_packet(const std::vector<uint8_t>&packet,float rssi,float snr);
+  // ByteView in newer ESPHome is borrowed; copy before entering the common decoder.
+  template<class Packet> void receive_packet(const Packet &packet,float rssi,float snr){receive_packet(std::vector<uint8_t>(packet.begin(),packet.end()),rssi,snr);}
   void observe_nmea(const std::vector<uint8_t>& bytes);
   float get_setup_priority() const override{return setup_priority::LATE;}
   void setup() override;void loop() override;void dump_config() override;
  protected:
+  enum class TxKind { None, Snapshot, Receipt, CommandReceipt };
+  TxKind tx_kind_=TxKind::None;
+  void finish_tx();
   bool save_settings(int8_t power,uint32_t interval);
   lora_api_wire::SessionGuard response_guard_;
   int max_power_=10;
@@ -25,7 +32,8 @@ class LoraApiNode : public Component {
   lora_api_wire::Bytes command_receipt_;
   bool command_receipt_pending_=false;
   uint32_t command_receipt_due_=0;
-  lora_api_wire::AirtimeBudget budget_;
+  lora_api_wire::DurableAirtimeBudget budget_;
+  lora_api_wire::RadioTx tx_;
   lora_api_wire::Key up_key_{};
   lora_api_wire::Bytes receipt_packet_;
   uint32_t control_seq_=0,interval_=180,ack_deadline_=0,receipt_due_=0;
