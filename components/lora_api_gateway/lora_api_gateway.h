@@ -27,7 +27,9 @@ class LoraApiGateway : public Component {
   void set_scan_presets(uint8_t m){scan_presets_=m;}
   bool profile_allowed(const lora_api_wire::Phy &p)const{return p.valid(channel_mask_)&&(!scan_discovery_||lora_api_wire::scan_phy_allowed(p,channel_mask_,scan_presets_));}
   void set_radio(sx126x::SX126x *r){radio_=r;}
-  void set_policy(int cap,uint32_t duty){(void)cap;budget_.limit_ms=duty;}
+  void set_policy(int cap,uint32_t duty,unsigned profile=0){(void)cap;budget_.limit_ms=duty;regulatory_profile_=profile;if(profile!=2)budget_.allow_lab_override(false);}
+  void set_lab_override_allowed(bool allowed){budget_.allow_lab_override(allowed&&regulatory_profile_==2);}
+  bool set_airtime_override(bool enabled);
   bool request_channel(uint32_t khz);
   bool request_profile(const lora_api_wire::Phy &p);
   lora_api_wire::Phy active_phy()const{return active_phy_;}
@@ -145,7 +147,7 @@ class LoraApiGateway : public Component {
   lora_api_wire::DurableAirtimeBudget budget_;
   lora_api_wire::RadioTx tx_;
   uint32_t gateway_epoch_=0,control_seq_=0;
-  bool control_ready_=false;
+  bool control_ready_=false;unsigned regulatory_profile_=0;
 
   void update_mdns(uint32_t now);
   std::array<MdnsRegistry,MAX_NODES> mdns_registries_{};

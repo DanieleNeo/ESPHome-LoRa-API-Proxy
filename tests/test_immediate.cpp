@@ -27,12 +27,19 @@ int main(){
  r.max_power=10;assert(!decode_receipt(encode_receipt(r),out));r.power=10;r.immediate=false;
  assert(decode_receipt(encode_receipt(r),out)&&!out.immediate&&out.max_power==10);
  r.immediate=true;r.max_power=23;assert(!decode_receipt(encode_receipt(r),out));
+ r.max_power=22;r.hardware_max=22;r.profile=2;r.airtime=true;r.lab_override_allowed=true;r.lab_override_active=true;r.airtime_used=37000;r.airtime_limit=3600000;r.airtime_wait=0;
+ raw=encode_receipt(r);assert(raw.size()==46&&decode_receipt(raw,out)&&out.airtime&&out.lab_override_active&&out.airtime_used==37000&&out.airtime_limit==3600000);
+ raw[33]=2;assert(!decode_receipt(raw,out));raw[33]=3;raw[32]=0;assert(!decode_receipt(raw,out));
+ r.profile=2;r.airtime_wait=3605;assert(!decode_receipt(encode_receipt(r),out));
+ assert(valid_operation(Operation::AirtimeOverride,0)&&valid_operation(Operation::AirtimeOverride,1)&&!valid_operation(Operation::AirtimeOverride,2));
  AirtimeBudget b;b.limit_ms=1000;unsigned n=0;while(b.reserve(100,194))++n;assert(n>0&&b.used<=1000);
  assert(b.reserve(3604100,194));b.limit_ms=3600000;for(int i=0;i<1000;++i)assert(b.reserve(3604100,194));
  p::Node virtual_node;p::init_controls(virtual_node);virtual_node.bidirectional=true;
  auto legacy=p::entities(virtual_node);virtual_node.immediate=true;virtual_node.max_power=22;
  auto modern=p::entities(virtual_node);assert(modern.size()==legacy.size()+2);
  assert(modern[0].data!=legacy[0].data); // upper bound changed in NumberInfo
+ virtual_node.airtime=true;assert(p::entities(virtual_node).size()==modern.size()+4);
+ virtual_node.lab_override_allowed=true;assert(p::entities(virtual_node).size()==modern.size()+6);
  assert(modern[3].type==61&&modern[3].data==p::ping_info().data);assert(modern[4].type==16);
  // The finite catalog covers each admissible channel/profile pair once.
  Phy q{};std::set<uint32_t> seen;

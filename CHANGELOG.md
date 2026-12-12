@@ -1,3 +1,9 @@
+# 0.5.2-alpha1 — Airtime recovery and passive spectrum survey
+
+- Reserve 10% of the normal airtime ceiling for control, expose gateway and authenticated node airtime diagnostics and rate-limit discovery suppression warnings. Preserve durable accounting and conservative reboot aging.
+- Explicit LABORATORY-only opt-in, volatile 30-minute override, native gateway and virtual node enable/disable buttons; normal policy retained outside laboratory, no debt reset. Update gateway first then nodes; existing YAML stays valid.
+- Independent RX-only `lora_survey` SPI probe, bounded RSSI sweeps, linear mean/peak/P10/occupancy, coherent chunk delivery and optional Lovelace card. No shared radio or protocol recognition yet. Host and simulated tests pass; target compilation and physical qualification pending. See `docs/airtime-and-survey-052-alpha1.md`.
+
 # 0.5.1-rc6 — Restart recovery and airtime diagnostics
 
 - Bounded authenticated gateway restart hint on the committed operating PHY; same gateway MAC, strictly newer epoch, matching network/mode and normal fresh association required. Default enabled, optional `restart_announcements: false`. All traffic is charged to the existing budget. Timeout-based recovery remains intact.

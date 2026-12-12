@@ -19,6 +19,10 @@ for name, selected in [('proxy',['lora_api_gateway','lora_api_wire','lora_radio'
     old_text=(ROOT/'packages'/f'{name}.yaml').read_text()
     old=yaml.load(re.sub(r'\$\{(\w+)\}',r'!secret \1',old_text),Loader=Loader)
     assert remote['sx126x']==old['sx126x'] and remote['spi']==old['spi']
+    assert remote['sx126x']['id']=='sx1262_hw'
+    assert remote['sx126x']['id'] not in set(remote) | set(selected)
+    manager=remote['lora_radio'] if name=='proxy' else remote['lora_api_node']
+    assert manager['radio_id']==remote['sx126x']['id']
     if name=='tracker':
         assert not ({'wifi','api','ota','mqtt'} & set(remote))
         for k in ('uart','gps','sensor','switch','lora_api_node'): assert remote[k]==old[k]
@@ -29,3 +33,10 @@ for name, selected in [('proxy',['lora_api_gateway','lora_api_wire','lora_radio'
         assert remote['lora_api_gateway']['port']==6054
     print(f'PASS: {name} standalone remote/local equivalence, secrets, unchanged radio and hardware settings')
 print('PASS: no required packages; legacy package files still available')
+remote=load(ROOT/'survey.yaml');local=load(ROOT/'survey.local.yaml')
+rc=remote.pop('external_components')[0];lc=local.pop('external_components')[0]
+assert remote==local and rc['components']==lc['components']==['lora_survey']
+assert lc['source']=={'type':'local','path':'components'}
+assert not ({'sx126x','lora_api_gateway','lora_api_node','lora_radio'} & set(remote))
+s=remote['lora_survey'];assert len(s['chunks'])==6 and (s['end_khz']-s['start_khz'])//s['step_khz']+1==141
+print('PASS: standalone RX-only survey YAML remote/local parity, exclusive radio ownership, 141 bins and six chunks')

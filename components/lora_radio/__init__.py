@@ -22,7 +22,7 @@ NUMBERS = [
     ('preamble','LoRa proposed preamble','',8,32,1),
     ('tx_power','LoRa proposed local TX power','dBm',-3,10,1),
 ]
-BUTTONS = [('save_profile','LoRa apply local TX power'),('restore_defaults','LoRa restore local TX power default'),('apply_channel','LoRa apply operating channel'),('restore_channel','LoRa return to bootstrap channel'),('forget_member','LoRa forget offline member'),('apply_modulation','LoRa apply network profile')]
+BUTTONS = [('save_profile','LoRa apply local TX power'),('restore_defaults','LoRa restore local TX power default'),('apply_channel','LoRa apply operating channel'),('restore_channel','LoRa return to bootstrap channel'),('forget_member','LoRa forget offline member'),('apply_modulation','LoRa apply network profile'),('enable_airtime_override','LoRa enable laboratory airtime override'),('disable_airtime_override','LoRa disable laboratory airtime override')]
 TEXTS = [('profile_status','LoRa profile status'),('active_profile','LoRa active profile')]
 SCHEMA = {cv.GenerateID():cv.declare_id(Radio),cv.Required('radio_id'):cv.use_id(sx126x.SX126x),cv.Optional('max_tx_power',default=10):cv.int_range(min=-3,max=22),cv.Optional('radio_policy'):cv.All(POLICY_SCHEMA,validate_policy),cv.Optional('gateway_id'):cv.use_id(Gateway),cv.Optional('channel',default={'name':'LoRa proposed operating channel'}):select.select_schema(ProfileChannel,entity_category='config'),cv.Optional('migration_status',default={'name':'LoRa migration status'}):text_sensor.text_sensor_schema(entity_category='diagnostic')}
 SCHEMA[cv.Optional('airtime_status',default={'name':'LoRa gateway airtime budget'})]=text_sensor.text_sensor_schema(entity_category='diagnostic')
@@ -45,6 +45,8 @@ def final_validate(c):
     p=c.get('radio_policy')
     if p is None:
         p=validate_policy(POLICY_SCHEMA({'max_tx_power':c['max_tx_power']}))
+    if p['allow_lab_airtime_override'] and 'gateway_id' not in c:
+        raise cv.Invalid('Laboratory override requires a linked gateway_id')
     if 'gateway_id' in c:
         import esphome.final_validate as fv
         gateway=fv.get_declaring_config(c['gateway_id'])
@@ -77,6 +79,7 @@ async def to_code(c):
         entity=await number.new_number(c[key],var,i,min_value=lo,max_value=hi,step=step)
         cg.add(var.set_control(i,entity))
     for i,(key,_) in enumerate(BUTTONS):
+        if i>=6 and not (policy['profile']=='LABORATORY' and policy['allow_lab_airtime_override']): continue
         if key in c: await button.new_button(c[key],var,i)
     status=await text_sensor.new_text_sensor(c['profile_status'])
     cg.add(var.set_status_sensor(status))

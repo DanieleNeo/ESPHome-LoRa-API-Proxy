@@ -16,7 +16,10 @@ assert policy_error(dict(p,profile='LICENSED',hardware_max_tx_power=15,max_tx_po
 assert policy_error(dict(p,profile='LABORATORY',max_tx_power=22,duty_cycle_percent=100)) is None
 assert policy_error(dict(p,max_tx_power=9))
 assert policy_error(dict(p,max_tx_power=9,initial_tx_power=8)) is None
-print('PASS: EU868 ERP/duty policy, explicit authorized/lab caps, hardware ceiling')
+assert policy_error(dict(p,allow_lab_airtime_override=True))
+assert policy_error(dict(p,profile='LICENSED',allow_lab_airtime_override=True))
+assert policy_error(dict(p,profile='LABORATORY',allow_lab_airtime_override=True)) is None
+print('PASS: EU868 ERP/duty policy, explicit authorized/lab caps, hardware ceiling and laboratory-only opt-in')
 
 assert channel_mask(p)==1023
 assert allowed_channels(dict(p,profile='LICENSED'))==(868300,)

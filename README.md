@@ -1,6 +1,6 @@
-# ESPHome LoRa API Proxy — 0.5.1-rc6
+# ESPHome LoRa API Proxy — 0.5.2-alpha1
 
-RC6 adds bounded authenticated gateway-restart hints, idle airtime checkpointing and gateway budget diagnostics. See [RC6 qualification](docs/network-manager-051-rc6.md). RC5 consolidated the network manager: all shared controls are staged until a single Apply, with a finite modulation catalog for SCAN mode. See [RC5 network manager, controls and qualification](docs/network-manager-051-rc5.md).
+Alpha1 adds laboratory-only volatile airtime override, control reserve, remote airtime diagnostics and an independent receive-only spectrum probe with a Lovelace card. See [airtime and survey guide](docs/airtime-and-survey-052-alpha1.md). RC6 adds bounded authenticated gateway-restart hints, idle airtime checkpointing and gateway budget diagnostics. See [RC6 qualification](docs/network-manager-051-rc6.md). RC5 consolidated the network manager: all shared controls are staged until a single Apply, with a finite modulation catalog for SCAN mode. See [RC5 network manager, controls and qualification](docs/network-manager-051-rc5.md).
 
 An experimental native ESPHome API proxy for radio-only devices. The first tested client is the Heltec Wireless Tracker. Home Assistant uses its standard ESPHome integration, without MQTT or custom HA code.
 
@@ -10,7 +10,7 @@ RC3 adds unanimous channel migration for all enrolled members (including a singl
 
 Selecting a channel or changing modulation only stages the proposal. `LoRa apply network profile` starts one bounded PREPARE / COMMIT / VERIFY / FINALIZE transaction for the complete candidate PHY. All registered nodes must participate; offline or unassociated members block migration, and a missing READY cannot initiate retuning. NVS is updated only after all members have verified the new channel. See [RC3 transaction design and limitations](docs/unanimous-migration-051-rc3.md) and [RC2 registry architecture](docs/multi-node-051-rc2.md).
 
-The 869.525 MHz field downlink failure is not resolved by RC6. See [RF investigation](docs/rf-investigation-869525.md) and [site survey roadmap](docs/site-survey-roadmap.md). RC4 was compiled and one shared PHY transaction tested with one real node; full PHY/reboot and multi-node target integration remain pending. ESPHome 2026.11.x uses synchronous TX.
+The 869.525 MHz field downlink failure is not resolved by this alpha. See [RF investigation](docs/rf-investigation-869525.md) and [site survey roadmap](docs/site-survey-roadmap.md). RC4 was compiled and one shared PHY transaction tested with one real node; full PHY/reboot and multi-node target integration remain pending. ESPHome 2026.11.x uses synchronous TX.
 
 Copy `proxy.yaml` and `tracker.yaml` from the repository (or adapt them); no required packages. `*.local.yaml` are local development variants. `packages/` are optional legacy examples. Use `external_components` with a pinned Git ref for stable deployments; `refresh: always` while testing. Existing installations must keep their actual IP/fallback AP configuration. `secrets.example.yaml` lists required values. Never commit actual secrets.
 

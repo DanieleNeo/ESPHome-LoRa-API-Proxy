@@ -44,6 +44,7 @@ async def to_code(c):
     cg.add(var.set_discovery(c['radio_discovery'],c['network_id']))
     p=c['radio_policy']
     cg.add(var.set_policy(p['max_tx_power'],duty_ms(p),p['initial_tx_power'],p['hardware_max_tx_power'],('EU868','LICENSED','LABORATORY').index(p['profile'])))
+    cg.add(var.set_lab_override_allowed(p['profile']=='LABORATORY' and p['allow_lab_airtime_override']))
     cg.add(var.set_radio(await cg.get_variable(c['radio_id'])))
     cg.add(var.set_identity(c['node_name'],c['friendly_name']))
     for i,b in enumerate(base64.b64decode(c['radio_key'])): cg.add(var.set_key_byte(i,b))

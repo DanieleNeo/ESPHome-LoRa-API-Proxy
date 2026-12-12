@@ -11,6 +11,7 @@ POLICY_SCHEMA = cv.Schema({
     cv.Optional('antenna_net_gain_dbd', default=0): cv.float_range(min=-20, max=30),
     cv.Optional('scan_modulations'): cv.ensure_list(cv.one_of(*SCAN_MODULATIONS, upper=True)),
     cv.Optional('allowed_operating_channels'): cv.ensure_list(cv.int_range(min=868100,max=869525)),
+    cv.Optional('allow_lab_airtime_override', default=False): cv.boolean,
     cv.Optional('duty_cycle_percent', default=1): cv.float_range(min=0.01, max=100),
 })
 
@@ -31,7 +32,7 @@ def validate_hardware(c, policy):
                 'payload_length':0, 'sync_value':[0x14,0x24]}
     for key, value in expected.items():
         if radio.get(key) != value:
-            raise cv.Invalid(f'LoRa 0.5.1-rc6 requires bootstrap {key}: {value!r}')
+            raise cv.Invalid(f'LoRa 0.5.2-alpha1 requires bootstrap {key}: {value!r}')
     if str(radio.get('hw_version', '')).lower() == 'sx1261' and policy['hardware_max_tx_power'] > 15:
         raise cv.Invalid('SX1261 hardware limit is 15 dBm')
     return c

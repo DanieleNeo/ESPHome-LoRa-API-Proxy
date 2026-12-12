@@ -8,7 +8,7 @@ namespace esphome::lora_api_wire {
 class DurableAirtimeBudget : public AirtimeBudget {
  public:
   bool restore(const char *ns,uint32_t now) {
-    ns_=ns;ready_=false;nvs_handle_t h;
+    ns_=ns;ready_=false;override_=false;nvs_handle_t h;
     if(nvs_open(ns_,NVS_READWRITE,&h)!=ESP_OK)return false;
     uint32_t debt=0;auto e=nvs_get_u32(h,"airtime",&debt);nvs_close(h);
     if(e!=ESP_OK&&e!=ESP_ERR_NVS_NOT_FOUND)return false;
@@ -25,20 +25,37 @@ class DurableAirtimeBudget : public AirtimeBudget {
     const uint32_t ceiling=((used+999u)/1000u)*1000u;
     if(ceiling<durable_&&(ceiling==0||durable_-ceiling>=2000u))checkpoint(ceiling);
   }
-  uint32_t remaining(uint32_t now){expire(now);return used<limit_ms?limit_ms-used:0;}
+  // The override is volatile and expires automatically. It raises only the
+  // scheduler ceiling, never clears the ledger or changes RF parameters.
+  void allow_lab_override(bool enabled){lab_allowed_=enabled;if(!enabled)override_=false;}
+  bool lab_allowed()const{return lab_allowed_;}
+  bool override_active(uint32_t now){if(override_&&uint32_t(now-override_since_)>=1800000u)override_=false;return override_;}
+  bool set_override(bool enabled,uint32_t now){if(enabled&&(!lab_allowed_||!ready_))return false;override_=enabled;override_since_=now;return true;}
+  uint32_t effective_limit(uint32_t now){return override_active(now)?3600000u:limit_ms;}
+  uint32_t remaining(uint32_t now){expire(now);const auto cap=effective_limit(now);return used<cap?cap-used:0;}
+  // Leave ten percent of the normal ceiling for association and control.
+  // This is a soft partition inside the same hard rolling-hour budget.
+  uint32_t telemetry_limit(uint32_t now){const auto cap=effective_limit(now);return override_active(now)?cap:cap-cap/10;}
+  uint32_t wait_ms(uint32_t now,size_t length,bool telemetry=false){
+    expire(now);const auto cap=telemetry?telemetry_limit(now):effective_limit(now);const auto cost=phy_airtime_ms(length,phy);
+    if(cost>cap)return 3604000u;
+    if(used<=cap-cost)return 0;
+    uint32_t left=used;
+    for(size_t i=0;i<count;++i){const auto &e=entries[(head+i)%entries.size()];left-=e.ms;if(left<=cap-cost)return 3604000u-uint32_t(now-e.last);}
+    return 3604000u;
+  }
   bool ready()const{return ready_;}
-  bool reserve(uint32_t now,size_t length) {
+  bool reserve(uint32_t now,size_t length,bool telemetry=false) {
     if(!ready_)return false;
     expire(now);const uint32_t cost=phy_airtime_ms(length,phy);
-    if(cost>limit_ms||used>limit_ms-cost)return false;
+    const uint32_t cap=telemetry?telemetry_limit(now):effective_limit(now);
+    if(cost>cap||used>cap-cost)return false;
     const uint32_t need=used+cost;
-    // Never transmit before the durable ceiling includes this transmission.
-    // A downward checkpoint is also safe once old airtime has expired.
-    const uint32_t ceiling=std::min(limit_ms,((need+999u)/1000u)*1000u);
-    if(need>durable_ || durable_>ceiling+2000u){
-      if(!checkpoint(ceiling))return false;
-    }
-    return AirtimeBudget::reserve(now,length);
+    // Account for every frame even during override; the rounded checkpoint
+    // must not be clamped to the *normal* limit when override is active.
+    const uint32_t ceiling=std::min(3600000u,((need+999u)/1000u)*1000u);
+    if(need>durable_ || durable_>ceiling+2000u){if(!checkpoint(ceiling))return false;}
+    return AirtimeBudget::reserve_with_limit(now,length,cap);
   }
  private:
   bool checkpoint(uint32_t ceiling){
@@ -47,7 +64,7 @@ class DurableAirtimeBudget : public AirtimeBudget {
     if(e!=ESP_OK)return false;
     durable_=ceiling;return true;
   }
-  const char *ns_=nullptr;uint32_t durable_=0,last_refresh_=0;bool ready_=false;
+  const char *ns_=nullptr;uint32_t durable_=0,last_refresh_=0;bool ready_=false,lab_allowed_=false,override_=false;uint32_t override_since_=0;
 };
 // Per-slot durable membership and replay watermark. Commit authenticated, fully validated
 // snapshots before publishing them. On reboot the same snapshot cannot restore

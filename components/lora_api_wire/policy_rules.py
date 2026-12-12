@@ -31,6 +31,8 @@ def policy_error(p):
         return 'RF policy values must be finite'
     if p['max_tx_power'] > p['hardware_max_tx_power']:
         return 'TX limit exceeds configured hardware capability'
+    if p.get('allow_lab_airtime_override', False) and p['profile'] != 'LABORATORY':
+        return 'Airtime override requires an explicit LABORATORY policy'
     if p['profile'] == 'EU868':
         if p['max_tx_power'] > math.floor(14 - p['antenna_net_gain_dbd']):
             return 'TX limit exceeds EU868 ERP budget on 868.3 MHz'

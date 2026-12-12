@@ -35,7 +35,7 @@ void LoraRadio::setup(){
   if(member_action_sensor_)member_action_sensor_->publish_state("Idle - No membership action");
   publish_controls();
 }
-void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.5.1-rc6: %s; %s",active_profile().c_str(),status().c_str());}
+void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.5.2-alpha1: %s; %s",active_profile().c_str(),status().c_str());}
 void LoraRadio::stage(Profile p){if(!ready_)return;if(!p.valid(cap_)){error_="Invalid bootstrap profile or TX limit; change rejected";return;}desired_=p;saved_=false;error_.clear();}
 void LoraRadio::stage_frequency(float x){
  // The optional legacy Number stages the same candidate as the Select.
@@ -167,6 +167,7 @@ void LoraRadio::press(unsigned index){
     selected_member_=0;selected_member_mac_.clear();if(member_select_)member_select_->publish_state(size_t{0});
     if(member_action_sensor_)member_action_sensor_->publish_state(ok?"Offline member forgotten":"Removal rejected: select a registered offline member; radio must be idle");
   }
+  else if(index==6||index==7){if(gateway_){if(!gateway_->set_airtime_override(index==6))error_="Laboratory override denied";else error_.clear();}}
   else return;
   publish_controls();
 }

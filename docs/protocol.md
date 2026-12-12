@@ -52,3 +52,7 @@ The authenticated v3 join body retains its byte layout and marker 1 for SCAN. In
 ## RC6 authenticated restart hint
 
 Discovery v3 adds kind 4 (Restart). It uses the existing discovery envelope and gateway-specific downlink discovery key, the new durable gateway epoch and a fresh control sequence. Target MAC and challenge epoch/sequence are zero. The PHY description follows the existing mode rules (bootstrap for RENDEZVOUS, current catalog PHY with SCAN extension for SCAN); no handoff extension is accepted. A live node accepts only a newer epoch from its associated gateway MAC and matching network/mode/profile, then starts the normal authenticated discovery exchange. No state is installed from the hint. Legacy receivers ignore the new kind. No changes to other frame formats. See [RC6](network-manager-051-rc6.md).
+
+### 0.5.2-alpha1 receipt extension
+
+The optional authenticated 46-byte receipt includes airtime capability/state and measured debt, effective budget and estimated control wait. Operation 14 accepts 0/1 for the explicitly opted-in laboratory override. See [encoding and compatibility](airtime-and-survey-052-alpha1.md). Existing 29/33-byte receipts remain accepted by the updated gateway. Update gateway before nodes.

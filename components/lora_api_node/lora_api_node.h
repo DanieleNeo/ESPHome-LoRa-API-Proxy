@@ -17,7 +17,9 @@ class LoraApiNode : public Component {
   void set_scan_presets(uint8_t m){scan_presets_=m;}
   bool profile_allowed(const lora_api_wire::Phy &p)const{return p.valid(channel_mask_)&&(!scan_discovery_||lora_api_wire::scan_phy_allowed(p,channel_mask_,scan_presets_));}
   void set_radio(sx126x::SX126x *r){radio_=r;}
-  void set_policy(int cap,uint32_t duty,int initial,int hardware,int profile){max_power_=cap;budget_.limit_ms=duty;power_=initial;hardware_max_=hardware;profile_=profile;}
+  void set_policy(int cap,uint32_t duty,int initial,int hardware,int profile){max_power_=cap;budget_.limit_ms=duty;power_=initial;hardware_max_=hardware;profile_=profile;if(profile_!=2)budget_.allow_lab_override(false);}
+  void set_lab_override_allowed(bool allowed){budget_.allow_lab_override(allowed&&profile_==2);}
+  bool set_airtime_override(bool enabled);
   void set_identity(const std::string &n,const std::string &f){snapshot_.name=n;snapshot_.friendly=f;}
   void set_key_byte(unsigned i,uint8_t v){if(i<key_.size())key_[i]=v;}
   void add_sensor(sensor::Sensor *s,const std::string &id,const std::string &name,const std::string &unit,const std::string &cls,unsigned decimals){sources_.push_back(s);snapshot_.fields.push_back({id,name,unit,cls,uint8_t(decimals),NAN});}
@@ -54,7 +56,7 @@ class LoraApiNode : public Component {
   lora_api_wire::Association association_;
   lora_api_wire::Header request_header_{};
   lora_api_wire::Bytes join_packet_;
-  uint32_t join_due_=0;
+  uint32_t join_due_=0,last_budget_log_=0; bool budget_block_logged_=false;
   bool save_settings(int8_t power,uint32_t interval);
   lora_api_wire::SessionGuard response_guard_;
   int max_power_=10;

@@ -1,0 +1,53 @@
+# Standalone receive-only probe, reference ESP32-S3 + SX1262 wiring.
+# Check the actual board, TCXO voltage, antenna and pinout before flashing.
+esphome:
+  name: lorasurvey866
+  friendly_name: LoRa Survey 866
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+logger:
+api:
+  encryption:
+    key: !secret gateway_api_key
+ota:
+  - platform: esphome
+    password: !secret gateway_ota_password
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+external_components:
+  - source:
+      type: git
+      url: !secret lora_proxy_repository
+      ref: !secret lora_proxy_ref
+    refresh: always
+    components: [lora_survey]
+spi:
+  clk_pin: GPIO9
+  mosi_pin: GPIO10
+  miso_pin: GPIO11
+lora_survey:
+  id: rf_survey
+  cs_pin: GPIO8
+  rst_pin: GPIO12
+  busy_pin: GPIO13
+  tcxo_voltage: '1_7V'
+  rf_switch: true
+  start_khz: 863000
+  end_khz: 870000
+  step_khz: 50
+  bandwidth_khz: '62_5'
+  samples_per_bin: 8
+  settle_ms: 15
+  sample_spacing_ms: 10
+  sweep_pause_ms: 1000
+  threshold_dbm: -95
+  chunks:
+    - name: LoRa survey chunk 1
+    - name: LoRa survey chunk 2
+    - name: LoRa survey chunk 3
+    - name: LoRa survey chunk 4
+    - name: LoRa survey chunk 5
+    - name: LoRa survey chunk 6

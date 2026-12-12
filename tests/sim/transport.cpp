@@ -83,12 +83,14 @@ class Gateway : public lora_api_gateway::LoraApiGateway {
   void interval(int v){p::Bytes b;p::fixed_field(b,1,state().interval.key);p::float_field(b,2,v);queue_command({51,b});}
   void ping(){p::Bytes b;p::fixed_field(b,1,p::entity_key("proxy_ping"));queue_command({62,b});}
   void snapshot(){p::Bytes b;p::fixed_field(b,1,p::entity_key("proxy_request_snapshot"));queue_command({62,b});}
+  void lab_command(bool enabled){p::Bytes b;p::fixed_field(b,1,p::entity_key(enabled?"proxy_lab_enable":"proxy_lab_disable"));queue_command({62,b});}
   void announce_restart(){arm_restart_announcements();}
   void deny_airtime(){budget_.limit_ms=0;}
 };
 class Node : public lora_api_node::LoraApiNode {
  public:
-  void init(sx126x::SX126x *r,const Key &k,sensor::Sensor *sensor,bool discover=false,const std::string &network="home",const std::string &name="tracker"){set_discovery(discover,network);set_radio(r);set_policy(14,36000,10,22,0);set_identity(name,name);for(unsigned i=0;i<k.size();i++)set_key_byte(i,k[i]);add_sensor(sensor,"battery","Battery","V","voltage",2);setup();}
+  void init(sx126x::SX126x *r,const Key &k,sensor::Sensor *sensor,bool discover=false,const std::string &network="home",const std::string &name="tracker",bool lab=false){set_discovery(discover,network);set_radio(r);set_policy(14,36000,10,22,lab?2:0);set_lab_override_allowed(lab);set_identity(name,name);for(unsigned i=0;i<k.size();i++)set_key_byte(i,k[i]);add_sensor(sensor,"battery","Battery","V","voltage",2);setup();}
+  bool override_active(){return budget_.override_active(clock_ms);}
   bool associated()const{return join_state_==JoinState::Associated&&join_verified_;}
   void force_snapshot(){next_snapshot_=clock_ms;}
   int power()const{return power_;}
@@ -359,6 +361,30 @@ static void test_restart_admission(const Key &key){
  clock_ms+=31000;g.set_policy(10,36000);g.loop();assert(air.empty());
  std::cout<<"PASS: restart hints suppressed without enrolled members, when disabled, with exhausted budget and after bounded window\n";
 }
+static void test_airtime_recovery(const Key &key){
+ // Actual RC6 field failure: full debt on cold boot prevents any JOIN TX.
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;
+ nvs_values["lap_node_air/airtime"]=36000;
+ sx126x::SX126x gr,nr;Gateway g;Node n;sensor::Sensor s;s.state=3.8;
+ g.init(&gr,key,1);g.set_discovery(true,true,"home");n.init(&nr,key,&s,true);
+ g.set_lab_override_allowed(true);assert(!g.set_airtime_override(true)&&!n.set_airtime_override(true));
+ step(g,n,gr,nr,30000,key);assert(!n.associated()&&!g.radio_associated());
+ // Time expiry, not a reset, restores compliant transmission eligibility.
+ clock_ms=3605000;step(g,n,gr,nr,30000,key);assert(n.associated()&&g.state().airtime&&!g.state().lab_override_allowed);
+ assert(g.state().airtime_limit.value==36000);
+ g.lab_command(true);step(g,n,gr,nr,1000,key);assert(!n.override_active());
+ // Lab policy alone never auto-enables. A deliberate local action works offline.
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;nvs_values["lap_node_air/airtime"]=36000;
+ sx126x::SX126x gr2,nr2;Gateway lab;Node tracker;lab.init(&gr2,key,1);lab.set_discovery(true,true,"home");lab.set_policy(10,36000,2);lab.set_lab_override_allowed(true);
+ tracker.init(&nr2,key,&s,true,"home","tracker",true);assert(!tracker.override_active());
+ step(lab,tracker,gr2,nr2,20000,key);assert(!tracker.associated());
+ assert(tracker.set_airtime_override(true)&&lab.set_airtime_override(true));
+ step(lab,tracker,gr2,nr2,30000,key);assert(tracker.associated()&&lab.state().lab_override_allowed&&lab.state().airtime_override.value==1);
+ assert(lab.state().airtime_used.value>=36000&&lab.state().airtime_limit.value==3600000);
+ lab.lab_command(false);step(lab,tracker,gr2,nr2,10000,key);assert(!tracker.override_active()); // receipt may be blocked by normal debt
+ lab.lab_command(true);step(lab,tracker,gr2,nr2,10000,key);assert(tracker.override_active()&&lab.state().airtime_override.value==1);
+ std::cout<<"PASS: exhausted cold boot recovers after expiry; EU868 override denied; opt-in laboratory local recovery, authenticated remote disable/enable and diagnostic receipts\n";
+}
 int main(){
  Key key{};key.fill(42);sx126x::SX126x gr,nr;sensor::Sensor sensor;sensor.state=3.8f;Gateway g;Node n;g.init(&gr,key,1);n.init(&nr,key,&sensor);
  step(g,n,gr,nr,18000,key);assert(g.state().online&&g.state().immediate&&g.state().max_power==14&&g.state().power.value==10);
@@ -410,6 +436,18 @@ int main(){
  DurableAirtimeBudget idle_reboot;assert(idle_reboot.restore("idle_air",0)&&idle_reboot.used==0);
  std::cout<<"PASS: expired idle airtime checkpoint; failed write retains safe debt; reboot after expiry\n";
  SnapshotWatermark watermark;assert(watermark.restore());Header latest{fake_mac,99,1,0,1};fail_nvs_writes=true;assert(!watermark.commit(latest));fail_nvs_writes=false;assert(watermark.commit(latest));SnapshotWatermark restored;assert(restored.restore()&&!restored.allows(latest));latest.seq++;assert(restored.allows(latest));
+ // Laboratory override preserves durable accounting and normal enforcement.
+ DurableAirtimeBudget lab_budget;lab_budget.allow_lab_override(true);lab_budget.limit_ms=1000;assert(lab_budget.restore("lab_air",0));
+ while(lab_budget.reserve(0,194,true)){} assert(lab_budget.used<=900);
+ assert(lab_budget.reserve(0,54));while(lab_budget.reserve(0,54)){} assert(lab_budget.used<=1000);
+ assert(lab_budget.wait_ms(0,194)>0&&lab_budget.set_override(true,0));
+ for(unsigned i=0;i<20;++i)assert(lab_budget.reserve(1,194));
+ assert(lab_budget.used>1000&&nvs_values.at("lab_air/airtime")>=lab_budget.used);
+ assert(lab_budget.set_override(false,2)&&!lab_budget.reserve(2,54));
+ assert(lab_budget.set_override(true,3)&&lab_budget.override_active(1800002)&&!lab_budget.override_active(1800003));
+ DurableAirtimeBudget lab_reboot;lab_reboot.allow_lab_override(true);lab_reboot.limit_ms=1000;assert(lab_reboot.restore("lab_air",4)&&!lab_reboot.override_active(4)&&lab_reboot.used>=lab_budget.used&&!lab_reboot.reserve(4,54));
+ assert(lab_reboot.set_override(true,4));fail_nvs_writes=true;assert(!lab_reboot.reserve(4,194));fail_nvs_writes=false;
+ std::cout<<"PASS: control reserve, override expiry/default-off, persistent full accounting and fail-closed storage\n";
  // Independent association tests use clean simulated NVS (fresh deployment).
  nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;drop_all_receipts=false;
  sx126x::SX126x gr2,nr2;Gateway paired;Node joining;paired.init(&gr2,key,1);paired.set_discovery(true,true,"home");
@@ -545,7 +583,7 @@ int main(){
  j.scan=false;assert(!decode_join(encode_join(j),decoded));
  j.profile.frequency=868300000;j.profile.sf=12;assert(!decode_join(encode_join(j),decoded));
  std::cout<<"PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile\n";
- test_restart_admission(key);test_restart_hint(key,false);test_restart_hint(key,true);
+ test_airtime_recovery(key);test_restart_admission(key);test_restart_hint(key,false);test_restart_hint(key,true);
  test_multi_restart_hint(key,false);test_multi_restart_hint(key,true);
  test_multi(key,false);test_multi(key,true);test_phy_migration(key);test_scan_profiles(key);
  test_transaction_restart(key,false,false);test_transaction_restart(key,false,true);test_transaction_restart(key,true,false);test_transaction_restart(key,true,true);
