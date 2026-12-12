@@ -6,6 +6,8 @@
 #include "esphome/components/button/button.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include <string>
+#include "esphome/components/select/select.h"
+namespace esphome::lora_api_gateway {class LoraApiGateway;}
 namespace esphome::lora_radio_ctrl {
 class NativeBackend final : public RadioBackend {
  public:
@@ -17,6 +19,12 @@ class NativeBackend final : public RadioBackend {
 };
 class LoraRadio : public Component {
  public:
+  void set_channel_mask(uint16_t m){channel_mask_=m;}
+  void set_gateway(lora_api_gateway::LoraApiGateway *g){gateway_=g;}
+  void set_channel_select(select::Select *s){channel_select_=s;}
+  void set_migration_sensor(text_sensor::TextSensor *s){migration_sensor_=s;}
+  void choose_channel(size_t index);
+  void loop() override;
   void set_radio(sx126x::SX126x *radio){backend_.bind(radio);}
   void set_max_power(int cap){cap_=cap;}
   void set_initial_power(int power){initial_power_=power;}
@@ -48,6 +56,12 @@ class LoraRadio : public Component {
   void restore_defaults();
  protected:
   NativeBackend backend_;
+  lora_api_gateway::LoraApiGateway *gateway_=nullptr;
+  select::Select *channel_select_=nullptr;
+  text_sensor::TextSensor *migration_sensor_=nullptr;
+  std::string last_migration_,last_active_;
+  uint16_t channel_mask_=0x3ff;
+  uint32_t candidate_channel_=868300, last_publish_=0;
   Profile active_,desired_;
   int cap_=10,initial_power_=10;
   bool ready_=false,saved_=false;
@@ -63,6 +77,13 @@ class ProfileNumber final : public number::Number {
  protected:
   void control(float value) override {parent_->control(index_,value);}
   LoraRadio *parent_;unsigned index_;
+};
+class ProfileChannel final : public select::Select {
+ public:
+  explicit ProfileChannel(LoraRadio *parent):parent_(parent){}
+ protected:
+  void control(size_t index) override {parent_->choose_channel(index);}
+  LoraRadio *parent_;
 };
 class ProfileButton final : public button::Button {
  public:

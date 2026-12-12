@@ -21,8 +21,15 @@ class LoraApiGateway : public Component {
   ~LoraApiGateway();
   void set_discovery(bool enabled,bool required,const std::string &network){discovery_enabled_=enabled;require_association_=required;network_=network;}
   bool radio_associated() const {return association_.valid&&nodes_[0].online&&snapshot_header_.version==lora_api_wire::ASSOCIATED_VERSION;}
+  void set_channel_mask(uint16_t m){channel_mask_=m;}
   void set_radio(sx126x::SX126x *r){radio_=r;}
   void set_policy(int cap,uint32_t duty){(void)cap;budget_.limit_ms=duty;}
+  bool request_channel(uint32_t khz);
+  uint32_t active_channel() const{return active_channel_;}
+  uint32_t preferred_channel() const{return preferred_channel_;}
+  const std::string &migration_status()const{return migration_status_;}
+  bool migrating()const{return requested_channel_!=0;}
+  bool can_apply_local_power()const{return !migrating()&&!discovery_window_&&!response_pending_&&!offer_pending_&&!tx_.busy()&&command_packet_.empty();}
   void queue_command(const protocol::Message &m);
   void set_key_byte(unsigned i,uint8_t v){if(i<key_.size())key_[i]=v;}
   void set_radio_key_byte(unsigned i,uint8_t v){if(i<radio_key_.size())radio_key_[i]=v;}
@@ -46,6 +53,15 @@ class LoraApiGateway : public Component {
   uint32_t tx_seq_=0;
   lora_api_wire::SnapshotWatermark replay_;
   void finish_tx();
+  bool pump_channel(uint32_t now);
+  void restore_channel_preference();
+  bool save_channel_preference(uint32_t khz);
+  uint16_t channel_mask_=lora_api_wire::ALL_CHANNELS;
+  uint32_t active_channel_=lora_api_wire::BOOTSTRAP_KHZ,requested_channel_=0,channel_deadline_=0,switch_due_=0;
+  bool channel_switch_ready_=false,channel_trial_=false,channel_recover_=false;
+  std::string migration_status_="Bootstrap active";
+  uint32_t preferred_channel_=lora_api_wire::BOOTSTRAP_KHZ, next_window_=0, window_end_=0;
+  bool discovery_window_=false, auto_apply_pending_=false;
   void receive_join(const lora_api_wire::Bytes &packet,uint32_t now);
   void pump_join(uint32_t now);
   bool discovery_enabled_=true,require_association_=false;

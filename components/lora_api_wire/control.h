@@ -1,15 +1,16 @@
 #pragma once
 #include "wire.h"
+#include "channel.h"
 namespace esphome::lora_api_wire {
 // v2 control frames use distinct direction-specific keys. The legacy data frame remains v1.
 constexpr uint8_t CONTROL_VERSION=2;
 constexpr uint8_t MODERN_SNAPSHOT=0;  // impossible first byte for a valid v1 snapshot
 constexpr uint32_t MIN_INTERVAL=60, MAX_INTERVAL=600, DEFAULT_INTERVAL=180;
-enum class Operation:uint8_t { None=0, Power=1, Interval=2, Snapshot=3, Ping=4 };
+enum class Operation:uint8_t { None=0, Power=1, Interval=2, Snapshot=3, Ping=4, Frequency=5 };
 struct Control { Mac target{}; uint32_t epoch=0, sequence=0; Operation op=Operation::None; int32_t value=0; };
 struct Receipt { Mac target{}; uint32_t epoch=0, sequence=0; uint8_t status=0; int8_t power=10; uint32_t interval=180; float rssi=NAN,snr=NAN; bool immediate=false; int8_t max_power=10; uint8_t hardware_max=10,profile=0; };
 inline bool valid_operation(Operation op,int32_t value){
- switch(op){case Operation::None:case Operation::Snapshot:case Operation::Ping:return value==0;case Operation::Power:return value>=-3&&value<=22;case Operation::Interval:return value>=int32_t(MIN_INTERVAL)&&value<=int32_t(MAX_INTERVAL);default:return false;}
+ switch(op){case Operation::None:case Operation::Snapshot:case Operation::Ping:return value==0;case Operation::Power:return value>=-3&&value<=22;case Operation::Frequency:return value>0&&operating_channel(uint32_t(value));case Operation::Interval:return value>=int32_t(MIN_INTERVAL)&&value<=int32_t(MAX_INTERVAL);default:return false;}
 }
 inline void put_float(Bytes &b,float f){uint32_t x;std::memcpy(&x,&f,4);put32(b,x);}
 inline float get_float(const uint8_t *p){uint32_t x=get32(p);float f;std::memcpy(&f,&x,4);return f;}

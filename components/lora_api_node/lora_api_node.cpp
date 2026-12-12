@@ -4,6 +4,7 @@
 #include "esphome/components/lora_api_wire/epoch.h"
 #include <esp_mac.h>
 #include <nvs.h>
+#include "esphome/components/lora_api_wire/channel_radio.h"
 namespace esphome::lora_api_node {
 using namespace lora_api_wire;
 static const char *const TAG="lora_api_node";
@@ -15,7 +16,7 @@ void LoraApiNode::setup(){
  nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READONLY,&h)==ESP_OK){uint32_t val=0;if(nvs_get_u32(h,"settings",&val)==ESP_OK){int32_t p=int32_t(val&255)-3;uint32_t t=val>>8;if(valid_operation(Operation::Power,p)&&p<=max_power_&&t>=MIN_INTERVAL&&t<=MAX_INTERVAL){power_=int8_t(p);interval_=t;}}nvs_close(h);}
  radio_->set_rx_start(true);radio_->set_pa_power(power_);radio_->configure();
  if(radio_->is_failed()){mark_failed();return;}
- next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.5.0 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
+ next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.5.1-rc1 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
 }
 // Store interval and power together in one committed NVS value to avoid partially saved settings.
 bool LoraApiNode::save_settings(int8_t power,uint32_t interval){nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READWRITE,&h)!=ESP_OK)return false;auto e=nvs_set_u32(h,"settings",(interval<<8)|uint32_t(int(power)+3));if(e==ESP_OK)e=nvs_commit(h);nvs_close(h);return e==ESP_OK;}
@@ -38,10 +39,17 @@ void LoraApiNode::receive_packet(const std::vector<uint8_t>&packet,float rssi,fl
  auto decision=response_guard_.check(h,c,mac_,boot_,seq_);
  if(decision==SessionGuard::Decision::Reject)return;
  if(decision==SessionGuard::Decision::Duplicate){if(!cached.empty()){pending=true;due=millis()+250;}return;}
- if(!immediate){waiting_=false;force_full_=false;if(discovery_enabled_&&!join_verified_){join_verified_=true;ESP_LOGI(TAG,"LoRa network %s associated; first snapshot ACK verified",network_.c_str());}}uint8_t status=0;uint32_t now=millis();
+ if(!immediate){if(channel_trial_){channel_trial_=false;ESP_LOGI(TAG,"Operating channel verified: %u kHz",unsigned(active_channel_));}waiting_=false;force_full_=false;if(discovery_enabled_&&!join_verified_){join_verified_=true;ESP_LOGI(TAG,"LoRa network %s associated; first snapshot ACK verified",network_.c_str());}}uint8_t status=0;uint32_t now=millis();
  // Enforce local policy even if a trusted gateway requests more power than allowed.
  if(c.op==Operation::Power){int8_t p=int8_t(c.value);if(p>max_power_||(p!=power_&&!radio_idle(radio_)))status=1;else if(p!=power_&&!save_settings(p,interval_))status=1;else if(p!=power_){radio_->set_pa_power(p);radio_->configure();if(radio_->is_failed()){status=1;save_settings(power_,interval_);}else power_=p;}}
  else if(c.op==Operation::Interval){uint32_t t=uint32_t(c.value);if(t!=interval_&&!save_settings(power_,t))status=1;else{interval_=t;next_snapshot_=now+interval_*1000u;}}
+ else if(c.op==Operation::Frequency){
+  // Retune only after the authenticated receipt has actually left the radio.
+  // A lost receipt leaves the gateway on the old channel; the trial expires
+  // and the node returns to rendezvous rather than stranding itself.
+  if(!immediate||!discovery_enabled_||!join_verified_||channel_trial_||pending_channel_||waiting_||!channel_allowed(uint32_t(c.value),channel_mask_))status=1;
+  else if(uint32_t(c.value)!=active_channel_)pending_channel_=uint32_t(c.value);
+ }
  else if(c.op==Operation::Snapshot){next_snapshot_=now+(immediate?1000u:10000u);}
  // Ping deliberately performs no mutation: its authenticated receipt is the response.
  if(control_seq_==UINT32_MAX){mark_failed();return;}
@@ -53,6 +61,8 @@ void LoraApiNode::receive_packet(const std::vector<uint8_t>&packet,float rssi,fl
 // A new search invalidates old session keys and all pending receipts. Do not
 // reuse an old challenge or allow standalone commands before a new association.
 void LoraApiNode::restart_discovery(uint32_t now){
+ if(active_channel_!=BOOTSTRAP_KHZ)channel_recover_=true;
+ pending_channel_=0;channel_switch_ready_=false;channel_trial_=false;
  association_={};response_guard_={};join_verified_=false;join_state_=JoinState::Search;join_packet_.clear();
  sending_=waiting_=receipt_pending_=command_receipt_pending_=false;
  receipt_packet_.clear();command_receipt_.clear();force_full_=true;
@@ -104,18 +114,36 @@ void LoraApiNode::finish_tx(){
  }else if(kind==TxKind::Snapshot){
   ESP_LOGD(TAG,"Snapshot %u part %u/%u radio result %d",unsigned(seq_),unsigned(part_+1),unsigned(count_),result);
   ++part_;if(part_>=count_){sending_=false;waiting_=true;ack_deadline_=millis()+8500;}else next_part_=millis()+2000;
- }else if(kind==TxKind::CommandReceipt){ESP_LOGD(TAG,"Command receipt radio result %d",result);}
+ }else if(kind==TxKind::CommandReceipt){ESP_LOGD(TAG,"Command receipt radio result %d",result);
+   if(pending_channel_){if(result==0){channel_switch_ready_=true;switch_due_=millis()+500;}else pending_channel_=0;}
+ }
  else if(kind==TxKind::Receipt){ESP_LOGD(TAG,"Receipt radio result %d",result);}
+}
+bool LoraApiNode::pump_channel(uint32_t now){
+ if(channel_trial_&&deadline_reached(now,channel_deadline_)){ESP_LOGW(TAG,"Channel trial expired; returning to bootstrap");restart_discovery(now);}
+ if(channel_recover_){
+  if(!tx_.ready(radio_))return true;
+  if(!tune_channel(radio_,BOOTSTRAP_KHZ)){ESP_LOGE(TAG,"Bootstrap retune failed");return true;}
+  active_channel_=BOOTSTRAP_KHZ;channel_recover_=false;return true;
+ }
+ if(!channel_switch_ready_)return false;
+ if(!deadline_reached(now,switch_due_)||!tx_.ready(radio_))return true;
+ if(!tune_channel(radio_,pending_channel_)){restart_discovery(now);channel_recover_=true;return true;}
+ active_channel_=pending_channel_;pending_channel_=0;channel_switch_ready_=false;
+ channel_trial_=true;channel_deadline_=now+MIGRATION_TRIAL_MS;
+ waiting_=sending_=receipt_pending_=command_receipt_pending_=false;force_full_=true;
+ next_snapshot_=now+1500;ESP_LOGI(TAG,"Testing operating channel %u kHz",unsigned(active_channel_));return true;
 }
 void LoraApiNode::loop(){
  finish_tx();
  if(is_failed()||tx_.busy())return;
  uint32_t now=millis();
+ if(pump_channel(now))return;
  if(discovery_enabled_&&join_state_!=JoinState::Associated){pump_discovery(now);return;}
  // A receipt takes priority over new telemetry. Never transmit from the receive callback.
  if(command_receipt_pending_&&int32_t(now-command_receipt_due_)>=0){
-  if(!tx_.ready(radio_)){if(uint32_t(now-command_receipt_due_)>8000u){command_receipt_pending_=false;ESP_LOGW(TAG,"Command receipt radio unavailable");}return;}
-  if(!budget_.reserve(now,command_receipt_.size())){command_receipt_pending_=false;ESP_LOGW(TAG,"Command receipt duty budget exhausted");return;}
+  if(!tx_.ready(radio_)){if(uint32_t(now-command_receipt_due_)>8000u){command_receipt_pending_=false;pending_channel_=0;ESP_LOGW(TAG,"Command receipt radio unavailable");}return;}
+  if(!budget_.reserve(now,command_receipt_.size())){command_receipt_pending_=false;pending_channel_=0;ESP_LOGW(TAG,"Command receipt duty budget exhausted");return;}
   if(tx_.start(radio_,command_receipt_)){command_receipt_pending_=false;tx_kind_=TxKind::CommandReceipt;finish_tx();}else command_receipt_due_=now+100;
   return;
  }
@@ -148,5 +176,5 @@ void LoraApiNode::loop(){
  if(!budget_.reserve(now,packet.size())){ESP_LOGW(TAG,"Snapshot duty budget exhausted");sending_=false;return;}
  if(tx_.start(radio_,packet)){tx_kind_=TxKind::Snapshot;finish_tx();}else next_part_=now+100;
 }
-void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.5.0: %s (%u numeric sensors), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; network %s",discovery_enabled_?"enabled":"legacy",network_.c_str());}
+void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.5.1-rc1: %s (%u numeric sensors), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; network %s",discovery_enabled_?"enabled":"legacy",network_.c_str());}
 }

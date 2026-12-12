@@ -25,9 +25,10 @@ static bool fail_nvs_writes=false;
 static unsigned settings_writes=0,handle_seq=0;
 static unsigned descriptor_count=0,command_tx=0,drop_receipts=0;
 static bool drop_all_receipts=false;
+static uint32_t drop_snapshot_frequency=0;
 static Bytes last_command,first_full_snapshot,old_offer,old_confirm,old_request,associated_snapshot;
 static unsigned join_requests=0,join_offers=0,join_confirms=0,drop_join_confirm=0,drop_join_offer=0;
-struct Frame {sx126x::SX126x *source;Bytes packet;uint32_t due;};
+struct Frame {sx126x::SX126x *source;Bytes packet;uint32_t due;uint32_t frequency;};
 static std::deque<Frame> air;
 uint32_t esphome::millis(){return clock_ms;}
 void mock_log(const char*,const char*,...){}
@@ -40,9 +41,9 @@ int nvs_commit(nvs_handle_t){return ESP_OK;}void nvs_close(nvs_handle_t h){nvs_h
 int nvs_get_blob(nvs_handle_t h,const char *k,void *v,size_t *len){auto it=nvs_blobs.find(nvs_handles.at(h)+"/"+k);if(it==nvs_blobs.end())return ESP_ERR_NVS_NOT_FOUND;if(*len<it->second.size())return ESP_FAIL;*len=it->second.size();std::memcpy(v,it->second.data(),*len);return ESP_OK;}
 int nvs_set_blob(nvs_handle_t h,const char *k,const void *v,size_t len){if(fail_nvs_writes)return ESP_FAIL;auto p=static_cast<const uint8_t*>(v);nvs_blobs[nvs_handles.at(h)+"/"+k]=Bytes(p,p+len);return ESP_OK;}
 #if LAP_NATIVE_ASYNC
-sx126x::SX126xError sx126x::SX126x::start_transmit_async(SX126xTransmitListener *l,const uint8_t *data,size_t size,uint32_t){if(listener||receiving||reject_once){reject_once=false;return SX126xError::SX126X_ERROR_BUSY;}listener=l;air.push_back({this,Bytes(data,data+size),clock_ms+airtime_ms(size)});return SX126xError::SX126X_ERROR_NONE;}
+sx126x::SX126xError sx126x::SX126x::start_transmit_async(SX126xTransmitListener *l,const uint8_t *data,size_t size,uint32_t){if(listener||receiving||reject_once){reject_once=false;return SX126xError::SX126X_ERROR_BUSY;}listener=l;air.push_back({this,Bytes(data,data+size),clock_ms+airtime_ms(size),frequency});return SX126xError::SX126X_ERROR_NONE;}
 #else
-sx126x::SX126xError sx126x::SX126x::transmit_packet(const uint8_t *data,size_t size){air.push_back({this,Bytes(data,data+size),clock_ms+airtime_ms(size)});return sx126x::SX126xError::NONE;}
+sx126x::SX126xError sx126x::SX126x::transmit_packet(const uint8_t *data,size_t size){air.push_back({this,Bytes(data,data+size),clock_ms+airtime_ms(size),frequency});return sx126x::SX126xError::NONE;}
 #endif
 void mbedtls_gcm_init(mbedtls_gcm_context *c){*c={};}void mbedtls_gcm_free(mbedtls_gcm_context*){}
 int mbedtls_gcm_setkey(mbedtls_gcm_context *c,int,const uint8_t *k,unsigned bits){if(bits!=256)return -1;std::copy_n(k,32,c->key.begin());return 0;}
@@ -64,7 +65,7 @@ int noise::NoiseResponderHandshake::write_message(uint8_t*,size_t,size_t&){retur
 void lora_api_gateway::LoraApiGateway::update_mdns(uint32_t){}
 class Gateway : public lora_api_gateway::LoraApiGateway {
  public:
-  void init(sx126x::SX126x *r,const Key &k,uint32_t epoch){set_radio(r);assert(replay_.restore()&&budget_.restore("lap_gw_air",clock_ms));radio_key_=k;gateway_mac_=gateway_mac;gateway_epoch_=epoch;assert(control_key(k,gateway_mac_,true,down_key_));control_ready_=true;nodes_[0].timeout_ms=420000;p::init_controls(nodes_[0]);}
+  void init(sx126x::SX126x *r,const Key &k,uint32_t epoch){set_radio(r);assert(replay_.restore()&&budget_.restore("lap_gw_air",clock_ms));radio_key_=k;gateway_mac_=gateway_mac;gateway_epoch_=epoch;assert(control_key(k,gateway_mac_,true,down_key_));control_ready_=true;restore_channel_preference();nodes_[0].timeout_ms=420000;p::init_controls(nodes_[0]);}
   p::Node &state(){return nodes_[0];}
   const Association &session()const{return association_;}
   void power(int v){p::Bytes b;p::fixed_field(b,1,state().power.key);p::float_field(b,2,v);queue_command({51,b});}
@@ -92,6 +93,7 @@ static void step(Gateway &g,Node &n,sx126x::SX126x &gr,sx126x::SX126x &nr,uint32
    // Half-duplex radio cannot deliver while the destination is transmitting.
    auto *destination=f.source==&gr?&nr:&gr;if(destination->is_transmitting())continue;
 #endif
+   if(f.frequency!=(f.source==&gr?nr.frequency:gr.frequency))continue;
    if(f.source==&gr){Key k;Bytes b;Control c;
     if(h.version==DISCOVERY_VERSION){++join_offers;if(old_offer.empty())old_offer=f.packet;if(drop_join_offer){--drop_join_offer;continue;}n.receive_packet(f.packet,-93,9);continue;}
     if(g.session().valid)k=g.session().down;else assert(control_key(key,h.mac,true,k));
@@ -101,7 +103,7 @@ static void step(Gateway &g,Node &n,sx126x::SX126x &gr,sx126x::SX126x &nr,uint32
      if(unseal(k,f.packet,h,b)&&decode_join(b,j)&&j.kind==JoinKind::Request){++join_requests;if(old_request.empty())old_request=f.packet;}
      else{++join_confirms;if(old_confirm.empty())old_confirm=f.packet;if(drop_join_confirm){--drop_join_confirm;continue;}}
      g.receive_packet(f.packet,-91,10);continue;}
-    if(h.version==ASSOCIATED_VERSION){++descriptor_count;if(associated_snapshot.empty())associated_snapshot=f.packet;g.receive_packet(f.packet,-91,10);continue;}
+    if(h.version==ASSOCIATED_VERSION){if(drop_snapshot_frequency==f.frequency)continue;++descriptor_count;if(associated_snapshot.empty())associated_snapshot=f.packet;g.receive_packet(f.packet,-91,10);continue;}
     if(h.version==1){++descriptor_count;if(first_full_snapshot.empty()&&h.count==1){Bytes raw;Header check;assert(unseal(key,f.packet,check,raw));if(!is_compact(raw))first_full_snapshot=f.packet;}}else if(drop_all_receipts||drop_receipts){if(drop_receipts)--drop_receipts;continue;}g.receive_packet(f.packet,-91,10);}
    else assert(false);
   }
@@ -169,6 +171,35 @@ int main(){
  joining.force_snapshot();step(restarted,joining,gr2,nr2,55000,key);
  assert(restarted.radio_associated()&&restarted.state().immediate&&restarted.session().data!=first_session);
  auto writes_before=settings_writes;joining.receive_packet(prior_command,-90,10);joining.receive_packet(old_offer,-90,10);step(restarted,joining,gr2,nr2,1000,key);assert(settings_writes==writes_before&&joining.power()==12);
+ // Actual migration over a simulated frequency-selective link. No packet is
+ // delivered when the radios are tuned to different channels.
+ assert(restarted.request_channel(869525));step(restarted,joining,gr2,nr2,12000,key);
+ assert(restarted.active_channel()==869525&&nr2.frequency==869525000&&gr2.frequency==869525000&&!restarted.migrating()&&restarted.migration_status()=="Operating channel verified");
+ restarted.ping();step(restarted,joining,gr2,nr2,2000,key);assert(restarted.state().command_status.find("Confirmed")==0);
+ assert(!restarted.request_channel(869000));assert(restarted.request_channel(BOOTSTRAP_KHZ));step(restarted,joining,gr2,nr2,12000,key);
+ assert(restarted.active_channel()==BOOTSTRAP_KHZ&&nr2.frequency==868300000&&!restarted.migrating());
+ // Lose the retune command receipt: only the node changes frequency; both must
+ // return to bootstrap and renew their session without a manual intervention.
+ drop_receipts=1;assert(restarted.request_channel(868500));step(restarted,joining,gr2,nr2,90000,key);
+ assert(restarted.active_channel()==BOOTSTRAP_KHZ&&nr2.frequency==868300000&&restarted.radio_associated()&&!restarted.migrating());
+ // Persist only after the new channel is actually verified. A rebooted node
+ // starts at bootstrap and can find the live gateway in its periodic window.
+ drop_snapshot_frequency=868450000;assert(restarted.request_channel(868450));step(restarted,joining,gr2,nr2,90000,key);drop_snapshot_frequency=0;
+ assert(restarted.active_channel()==BOOTSTRAP_KHZ&&nr2.frequency==868300000&&restarted.radio_associated()&&restarted.preferred_channel()==BOOTSTRAP_KHZ);
+ joining.set_channel_mask(BOOTSTRAP_ONLY);assert(restarted.request_channel(869525));step(restarted,joining,gr2,nr2,5000,key);
+ assert(restarted.active_channel()==BOOTSTRAP_KHZ&&restarted.migration_status()=="Node rejected channel");
+ joining.set_channel_mask(ALL_CHANNELS);assert(restarted.request_channel(869525));step(restarted,joining,gr2,nr2,12000,key);
+ assert(restarted.preferred_channel()==869525&&restarted.active_channel()==869525);
+ nr2.frequency=868300000;Node channel_reboot;channel_reboot.init(&nr2,key,&sensor,true);
+ step(restarted,channel_reboot,gr2,nr2,180000,key);
+ assert(restarted.radio_associated()&&restarted.active_channel()==869525&&nr2.frequency==869525000&&!restarted.migrating());
+ // The gateway also starts on rendezvous after reboot and only reapplies the
+ // saved preference after a fresh session has been established.
+ gr2.frequency=868300000;Gateway channel_gateway;channel_gateway.init(&gr2,key,3);channel_gateway.set_discovery(true,true,"home");
+ assert(channel_gateway.preferred_channel()==869525&&channel_gateway.active_channel()==BOOTSTRAP_KHZ);
+ channel_reboot.force_snapshot();step(channel_gateway,channel_reboot,gr2,nr2,150000,key);
+ assert(channel_gateway.radio_associated()&&channel_gateway.active_channel()==869525&&nr2.frequency==869525000&&!channel_gateway.migrating());
+ std::cout<<"PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel telemetry recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration\n";
  // Lost confirm forces a new discovery instead of silently falling back to v1.
  nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;
  sx126x::SX126x gr3,nr3;Gateway lost;Node recovering;lost.init(&gr3,key,1);lost.set_discovery(true,true,"home");

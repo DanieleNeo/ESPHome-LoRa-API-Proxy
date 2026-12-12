@@ -60,6 +60,7 @@ sx126x:
       - lambda: id(virtual_gateway).receive_packet(x, rssi, snr);
 lora_radio:
   id: radio_manager
+  gateway_id: virtual_gateway
   radio_id: sx1262_hw
   # Installation-specific policy; the default is deliberately conservative.
   # To allow 14 dBm, confirm net antenna gain <= 0 dBd and equipment limits.
@@ -97,22 +98,25 @@ sensor:
     entity_category: diagnostic
     accuracy_decimals: 0
     update_interval: 10s
+    # ESPHome delta is strict greater-than; integer counters need < 1.
     filters:
-      - delta: 1
+      - delta: 0.5
     lambda: return id(virtual_gateway).registered_nodes();
   - platform: template
     name: Online nodes
     entity_category: diagnostic
     accuracy_decimals: 0
     update_interval: 10s
+    # ESPHome delta is strict greater-than; integer counters need < 1.
     filters:
-      - delta: 1
+      - delta: 0.5
     lambda: return id(virtual_gateway).online_nodes();
   - platform: template
     name: Virtual API clients
     entity_category: diagnostic
     accuracy_decimals: 0
     update_interval: 10s
+    # ESPHome delta is strict greater-than; integer counters need < 1.
     filters:
-      - delta: 1
+      - delta: 0.5
     lambda: return id(virtual_gateway).client_count();

@@ -2,7 +2,7 @@
 #include "crypto.h"
 namespace esphome::lora_api_wire {
 constexpr uint8_t DISCOVERY_VERSION=3, ASSOCIATED_VERSION=4;
-// The rendezvous PHY is fixed in 0.5.0. Announce it explicitly so a client
+// The rendezvous PHY remains fixed since 0.5.0. Announce it explicitly so a client
 // never silently accepts an incompatible operational profile.
 struct BootstrapProfile {
  uint32_t frequency=868300000, bandwidth=125000;

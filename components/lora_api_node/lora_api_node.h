@@ -12,6 +12,7 @@ namespace esphome::lora_api_node {
 class LoraApiNode : public Component {
  public:
   void set_discovery(bool enabled,const std::string &network){discovery_enabled_=enabled;network_=network;}
+  void set_channel_mask(uint16_t m){channel_mask_=m;}
   void set_radio(sx126x::SX126x *r){radio_=r;}
   void set_policy(int cap,uint32_t duty,int initial,int hardware,int profile){max_power_=cap;budget_.limit_ms=duty;power_=initial;hardware_max_=hardware;profile_=profile;}
   void set_identity(const std::string &n,const std::string &f){snapshot_.name=n;snapshot_.friendly=f;}
@@ -27,6 +28,10 @@ class LoraApiNode : public Component {
   enum class TxKind { None, Snapshot, Receipt, CommandReceipt, JoinRequest, JoinConfirm };
   TxKind tx_kind_=TxKind::None;
   void finish_tx();
+  uint16_t channel_mask_=lora_api_wire::ALL_CHANNELS;
+  uint32_t active_channel_=lora_api_wire::BOOTSTRAP_KHZ, pending_channel_=0, channel_deadline_=0, switch_due_=0;
+  bool channel_trial_=false, channel_switch_ready_=false, channel_recover_=false;
+  bool pump_channel(uint32_t now);
   void receive_offer(const lora_api_wire::Bytes &packet);
   void restart_discovery(uint32_t now);
   void pump_discovery(uint32_t now);

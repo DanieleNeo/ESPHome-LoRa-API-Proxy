@@ -7,6 +7,7 @@ with tempfile.TemporaryDirectory() as d:
     # The firmware's include layout is normally created by ESPHome codegen.
     wire=tmp/'esphome'/'components'/'lora_api_wire';wire.parent.mkdir(parents=True)
     wire.symlink_to(root/'components'/'lora_api_wire',target_is_directory=True)
+    (wire.parent/"lora_api_gateway").symlink_to(root/"components"/"lora_api_gateway",target_is_directory=True)
     cxx=os.environ.get('CXX','g++')
     flags=[cxx,'-std=c++17','-Wall','-Wextra','-Werror','-O2','-I'+str(root/'tests/sim/stubs'),'-I'+str(tmp)]
     sources=['tests/sim/transport.cpp','components/lora_api_gateway/lora_api_gateway.cpp','components/lora_api_node/lora_api_node.cpp']

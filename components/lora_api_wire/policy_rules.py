@@ -1,7 +1,21 @@
 """Pure policy rules for the qualified 868.3 MHz bootstrap profile."""
 import math
 
+# Qualified plan for BW125/SF7 only. Non-EU profiles must explicitly opt in
+# to additional channels; an authorization may not cover the whole plan.
+OPERATING_CHANNELS = (868100,868150,868200,868250,868300,868350,868400,868450,868500,869525)
+
+def allowed_channels(p):
+    return tuple(p.get('allowed_operating_channels', OPERATING_CHANNELS if p['profile']=='EU868' else (868300,)))
+
+def channel_mask(p):
+    return sum(1 << i for i,f in enumerate(OPERATING_CHANNELS) if f in allowed_channels(p))
+
+
 def policy_error(p):
+    channels=allowed_channels(p)
+    if 868300 not in channels or len(set(channels))!=len(channels) or any(f not in OPERATING_CHANNELS for f in channels):
+        return 'Operating channels must be unique qualified kHz values and include bootstrap 868300'
     if not math.isfinite(p['antenna_net_gain_dbd']) or not math.isfinite(p['duty_cycle_percent']):
         return 'RF policy values must be finite'
     if p['max_tx_power'] > p['hardware_max_tx_power']:

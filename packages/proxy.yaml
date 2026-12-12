@@ -80,8 +80,6 @@ sensor:
     device_class: signal_strength
     accuracy_decimals: 1
     update_interval: 10s
-    filters:
-      - delta: 1
     lambda: |-
       return id(virtual_gateway).tracker_online() ? id(virtual_gateway).rssi() : NAN;
   - platform: template
@@ -89,14 +87,13 @@ sensor:
     unit_of_measurement: dB
     accuracy_decimals: 1
     update_interval: 10s
-    filters:
-      - delta: 1
     lambda: |-
       return id(virtual_gateway).tracker_online() ? id(virtual_gateway).snr() : NAN;
   - platform: template
     name: Virtual API clients
     accuracy_decimals: 0
     update_interval: 10s
+    # ESPHome delta is strict greater-than; integer counters need < 1.
     filters:
-      - delta: 1
+      - delta: 0.5
     lambda: return id(virtual_gateway).client_count();

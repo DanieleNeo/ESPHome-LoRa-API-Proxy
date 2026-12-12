@@ -1,14 +1,17 @@
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
-from esphome.components import sx126x, number, button, text_sensor
-from esphome.components.lora_api_wire.policy import POLICY_SCHEMA, validate_policy, validate_hardware
-DEPENDENCIES = ['esp32','sx126x']
-AUTO_LOAD = ['number','button','text_sensor','lora_api_wire']
+from esphome.components import sx126x, number, button, text_sensor, select
+from esphome.components.lora_api_wire.policy import POLICY_SCHEMA, validate_policy, validate_hardware, channel_mask
+DEPENDENCIES = ['esp32','sx126x','lora_api_gateway']
+AUTO_LOAD = ['number','button','text_sensor','select','lora_api_wire']
 ns = cg.esphome_ns.namespace('lora_radio_ctrl')
 Radio = ns.class_('LoraRadio',cg.Component)
 ProfileNumber = ns.class_('ProfileNumber',number.Number)
 ProfileButton = ns.class_('ProfileButton',button.Button)
+ProfileChannel = ns.class_('ProfileChannel',select.Select)
+from esphome.components.lora_api_gateway import Gateway
+CHANNELS = ['868.100 MHz','868.150 MHz','868.200 MHz','868.250 MHz','868.300 MHz (bootstrap)','868.350 MHz','868.400 MHz','868.450 MHz','868.500 MHz','869.525 MHz']
 # Name overrides are optional; controls are ordinary registered ESPHome entities.
 NUMBERS = [
     ('frequency','LoRa proposed frequency','MHz',868.1,868.5,0.2),
@@ -18,11 +21,11 @@ NUMBERS = [
     ('preamble','LoRa proposed preamble','',8,32,1),
     ('tx_power','LoRa proposed local TX power','dBm',-3,10,1),
 ]
-BUTTONS = [('save_profile','LoRa save profile and apply local power'),('restore_defaults','LoRa restore profile defaults')]
+BUTTONS = [('save_profile','LoRa apply local TX power'),('restore_defaults','LoRa restore local TX power default'),('apply_channel','LoRa apply operating channel'),('restore_channel','LoRa return to bootstrap channel')]
 TEXTS = [('profile_status','LoRa profile status'),('active_profile','LoRa active profile')]
-SCHEMA = {cv.GenerateID():cv.declare_id(Radio),cv.Required('radio_id'):cv.use_id(sx126x.SX126x),cv.Optional('max_tx_power',default=10):cv.int_range(min=-3,max=22),cv.Optional('radio_policy'):cv.All(POLICY_SCHEMA,validate_policy)}
+SCHEMA = {cv.GenerateID():cv.declare_id(Radio),cv.Required('radio_id'):cv.use_id(sx126x.SX126x),cv.Optional('max_tx_power',default=10):cv.int_range(min=-3,max=22),cv.Optional('radio_policy'):cv.All(POLICY_SCHEMA,validate_policy),cv.Optional('gateway_id'):cv.use_id(Gateway),cv.Optional('channel',default={'name':'LoRa proposed operating channel'}):select.select_schema(ProfileChannel,entity_category='config'),cv.Optional('migration_status',default={'name':'LoRa migration status'}):text_sensor.text_sensor_schema(entity_category='diagnostic')}
 for key,name,unit,_,_,_ in NUMBERS:
-    SCHEMA[cv.Optional(key,default={'name':name})]=number.number_schema(ProfileNumber,entity_category='config',unit_of_measurement=unit)
+    SCHEMA[cv.Optional(key,default={'name':name}) if key=='tx_power' else cv.Optional(key)]=number.number_schema(ProfileNumber,entity_category='config',unit_of_measurement=unit)
 for key,name in BUTTONS:
     SCHEMA[cv.Optional(key,default={'name':name})]=button.button_schema(ProfileButton,entity_category='config')
 for key,name in TEXTS:
@@ -34,15 +37,29 @@ def final_validate(c):
     p=c.get('radio_policy')
     if p is None:
         p=validate_policy(POLICY_SCHEMA({'max_tx_power':c['max_tx_power']}))
+    if 'gateway_id' in c:
+        import esphome.final_validate as fv
+        gateway=fv.get_declaring_config(c['gateway_id'])
+        if str(gateway.get('radio_id'))!=str(c['radio_id']):
+            raise cv.Invalid('Radio manager and gateway must use the same radio_id')
     return validate_hardware(c,p)
 FINAL_VALIDATE_SCHEMA=final_validate
 async def to_code(c):
     var=cg.new_Pvariable(c[CONF_ID]);await cg.register_component(var,c)
     cg.add(var.set_radio(await cg.get_variable(c['radio_id'])))
+    if 'gateway_id' in c: cg.add(var.set_gateway(await cg.get_variable(c['gateway_id'])))
+    policy=c.get('radio_policy') or validate_policy(POLICY_SCHEMA({'max_tx_power':c['max_tx_power']}))
+    mask=channel_mask(policy)
+    cg.add(var.set_channel_mask(mask))
+    channel=await select.new_select(c['channel'],var,options=[name for i,name in enumerate(CHANNELS) if mask & (1<<i)])
+    cg.add(var.set_channel_select(channel))
+    migration=await text_sensor.new_text_sensor(c['migration_status'])
+    cg.add(var.set_migration_sensor(migration))
     cap=c.get('radio_policy',{}).get('max_tx_power',c['max_tx_power'])
     cg.add(var.set_max_power(cap))
     cg.add(var.set_initial_power(c.get('radio_policy',{}).get('initial_tx_power',10)))
     for i,(key,_,_,lo,hi,step) in enumerate(NUMBERS):
+        if key not in c:continue
         if key=='tx_power':hi=cap
         entity=await number.new_number(c[key],var,i,min_value=lo,max_value=hi,step=step)
         cg.add(var.set_control(i,entity))

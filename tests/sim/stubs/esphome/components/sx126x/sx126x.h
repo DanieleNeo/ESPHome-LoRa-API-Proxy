@@ -12,6 +12,8 @@ enum class SX126xError {NONE};
 class SX126x: public Component {public:
  void set_rx_start(bool v){rx=v;}
  void set_pa_power(int8_t p){power=p;}
+ void set_frequency(uint32_t f){frequency=f;}
+ uint32_t frequency=868300000;
  void configure(){}
  SX126xError transmit_packet(const uint8_t*,size_t);
 #if __has_include("esphome/components/sx126x/sx126x_radio.h")

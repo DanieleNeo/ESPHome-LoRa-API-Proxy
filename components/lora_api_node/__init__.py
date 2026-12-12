@@ -3,7 +3,7 @@ import re
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
-from esphome.components.lora_api_wire.policy import POLICY_SCHEMA, validate_policy, validate_hardware, duty_ms
+from esphome.components.lora_api_wire.policy import POLICY_SCHEMA, validate_policy, validate_hardware, duty_ms, channel_mask
 from esphome.components import sensor, sx126x
 DEPENDENCIES = ['esp32','sx126x','sensor']
 AUTO_LOAD = ['lora_api_wire']
@@ -36,6 +36,7 @@ FINAL_VALIDATE_SCHEMA=final_validate
 
 async def to_code(c):
     var=cg.new_Pvariable(c[CONF_ID]); await cg.register_component(var,c)
+    cg.add(var.set_channel_mask(channel_mask(c['radio_policy'])))
     cg.add(var.set_discovery(c['radio_discovery'],c['network_id']))
     p=c['radio_policy']
     cg.add(var.set_policy(p['max_tx_power'],duty_ms(p),p['initial_tx_power'],p['hardware_max_tx_power'],('EU868','LICENSED','LABORATORY').index(p['profile'])))
