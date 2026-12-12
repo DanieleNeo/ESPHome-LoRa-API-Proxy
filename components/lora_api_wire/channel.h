@@ -31,6 +31,22 @@ struct Phy {
   return 2*khz>2*lo+bw&&2*khz<2*hi-bw;
  }
 };
+// A small, configurable set of modulation presets keeps cold SCAN bounded.
+// Entries must match SCAN_MODULATIONS in policy_rules.py (tested on host).
+constexpr std::array<Phy,4> SCAN_PRESETS={Phy{},Phy{BOOTSTRAP_KHZ,125,8,5,8},Phy{BOOTSTRAP_KHZ,125,9,5,8},Phy{BOOTSTRAP_KHZ,250,9,6,12}};
+constexpr uint8_t ALL_SCAN_PRESETS=(1u<<SCAN_PRESETS.size())-1u;
+inline bool scan_phy_allowed(const Phy &p,uint16_t channels,uint8_t presets){
+ if(!p.valid(channels))return false;
+ for(size_t i=0;i<SCAN_PRESETS.size();++i){auto q=SCAN_PRESETS[i];q.khz=p.khz;if((presets&(1u<<i))&&p==q)return true;}
+ return false;
+}
+inline Phy next_scan_phy(const Phy &current,uint16_t channels,uint8_t presets){
+ constexpr size_t n=OPERATING_CHANNELS.size(),total=n*SCAN_PRESETS.size();
+ size_t start=total-1;
+ for(size_t i=0;i<total;++i){auto p=SCAN_PRESETS[i/n];p.khz=OPERATING_CHANNELS[i%n];if(p==current){start=i;break;}}
+ for(size_t i=1;i<=total;++i){size_t j=(start+i)%total;auto p=SCAN_PRESETS[j/n];p.khz=OPERATING_CHANNELS[j%n];if(scan_phy_allowed(p,channels,presets))return p;}
+ return Phy{0};
+}
 // Compact canonical PHY code. All fields are authenticated by the control frame.
 inline uint32_t phy_code(const Phy &p){if(!p.valid())return 0;for(unsigned i=0;i<OPERATING_CHANNELS.size();++i)if(OPERATING_CHANNELS[i]==p.khz)return 0x4000u|i|(uint32_t(p.bw==250)<<4)|(uint32_t(p.sf-7)<<5)|(uint32_t(p.cr-5)<<7)|(uint32_t(p.preamble-8)<<9);return 0;}
 inline bool decode_phy(uint32_t v,Phy &p){if(!(v&0x4000u)||(v&~0x7fffu)||(v&15)>=OPERATING_CHANNELS.size())return false;Phy x{OPERATING_CHANNELS[v&15],uint16_t(v&16?250:125),uint8_t(7+((v>>5)&3)),uint8_t(5+((v>>7)&3)),uint8_t(8+((v>>9)&31))};if(!x.valid()||phy_code(x)!=v)return false;p=x;return true;}

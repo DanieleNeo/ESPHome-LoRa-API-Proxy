@@ -22,7 +22,7 @@ NUMBERS = [
     ('preamble','LoRa proposed preamble','',8,32,1),
     ('tx_power','LoRa proposed local TX power','dBm',-3,10,1),
 ]
-BUTTONS = [('save_profile','LoRa apply local TX power'),('restore_defaults','LoRa restore local TX power default'),('apply_channel','LoRa apply operating channel'),('restore_channel','LoRa return to bootstrap channel'),('forget_member','LoRa forget offline member'),('apply_modulation','LoRa apply modulation profile')]
+BUTTONS = [('save_profile','LoRa apply local TX power'),('restore_defaults','LoRa restore local TX power default'),('apply_channel','LoRa apply operating channel'),('restore_channel','LoRa return to bootstrap channel'),('forget_member','LoRa forget offline member'),('apply_modulation','LoRa apply network profile')]
 TEXTS = [('profile_status','LoRa profile status'),('active_profile','LoRa active profile')]
 SCHEMA = {cv.GenerateID():cv.declare_id(Radio),cv.Required('radio_id'):cv.use_id(sx126x.SX126x),cv.Optional('max_tx_power',default=10):cv.int_range(min=-3,max=22),cv.Optional('radio_policy'):cv.All(POLICY_SCHEMA,validate_policy),cv.Optional('gateway_id'):cv.use_id(Gateway),cv.Optional('channel',default={'name':'LoRa proposed operating channel'}):select.select_schema(ProfileChannel,entity_category='config'),cv.Optional('migration_status',default={'name':'LoRa migration status'}):text_sensor.text_sensor_schema(entity_category='diagnostic')}
 SCHEMA[cv.Optional('member_select',default={'name':'LoRa member to forget'})]=select.select_schema(ProfileMember,entity_category='config')
@@ -31,8 +31,8 @@ SCHEMA[cv.Optional('member_action',default={'name':'LoRa membership action'})]=t
 for key,name,unit,_,_,_ in NUMBERS:
     SCHEMA[cv.Optional(key,default={'name':name}) if key!='frequency' else cv.Optional(key)]=number.number_schema(ProfileNumber,entity_category='config',unit_of_measurement=unit)
 for key,name in BUTTONS:
-    # The Select now requests migration directly; retain the old Apply button
-    # only if an installation explicitly declares it for compatibility.
+    # Retain the old Apply channel YAML key as an explicit compatibility alias.
+    # The default Apply button submits the complete staged network profile.
     field = cv.Optional(key) if key == 'apply_channel' else cv.Optional(key,default={'name':name})
     SCHEMA[field]=button.button_schema(ProfileButton,entity_category='config')
 for key,name in TEXTS:

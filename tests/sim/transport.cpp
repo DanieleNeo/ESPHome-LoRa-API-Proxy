@@ -252,10 +252,10 @@ static void test_phy_migration(const Key &key){
  };
  enroll(n0,r0,s0,Mac{1,2,3,4,5,31},"phy-a");enroll(n1,r1,s1,Mac{1,2,3,4,5,32},"phy-b");
  assert(g.online_nodes()==2);
- const Phy slow{868300,125,9,8,32},wide{868300,250,8,6,16};
+ const Phy slow{868400,125,9,8,32},wide{868400,250,8,6,16};
  assert(!g.request_profile(Phy{869525,250,7,5,8}));
  lora_radio_ctrl::LoraRadio manager;manager.set_radio(&gr);manager.set_gateway(&g);manager.setup();
- manager.control(2,9);manager.control(3,8);manager.control(4,32);assert(!g.migrating());manager.press(5);assert(g.migrating());multi_step(g,gr,nodes,22000);manager.loop();
+ manager.choose_channel(6);manager.control(2,9);manager.control(3,8);manager.control(4,32);assert(!g.migrating()&&g.active_phy()==Phy{});manager.press(5);assert(g.migrating());multi_step(g,gr,nodes,22000);manager.loop();
  assert(!g.migrating()&&g.active_phy()==slow&&radio_phy(r0)==slow&&radio_phy(r1)==slow);
  g.power_at(0,8);multi_step(g,gr,nodes,4000);assert(n0.power()==8&&radio_phy(r0)==slow);
  enroll(n2,r2,s2,Mac{1,2,3,4,5,33},"phy-c");assert(g.online_nodes()==3&&radio_phy(r2)==slow);
@@ -274,8 +274,27 @@ static void test_phy_migration(const Key &key){
  assert(recovered.online_nodes()==3&&radio_phy(r0)==wide&&radio_phy(r1)==wide&&radio_phy(r2)==wide);
  assert(recovered.request_profile(Phy{}));multi_step(recovered,fresh,nodes,30000);
  assert(!recovered.migrating()&&recovered.active_phy()==Phy{}&&radio_phy(r0)==Phy{}&&radio_phy(r1)==Phy{}&&radio_phy(r2)==Phy{});
- std::cout<<"PASS: three-node shared PHY migration, same-frequency SF/BW/CR/preamble changes, rendezvous handoff, failed VERIFY rollback, durable restore and bootstrap return\n";
+ std::cout<<"PASS: three-node shared PHY migration, combined frequency/SF/BW/CR/preamble changes, rendezvous handoff, failed VERIFY rollback, durable restore and bootstrap return\n";
  fake_mac={1,2,3,4,5,6};
+}
+static void test_scan_profiles(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();
+ const Phy target{868400,125,8,5,8};
+ sx126x::SX126x gr,r0;Gateway g;g.set_scan_discovery(true);g.set_scan_presets(3);g.init(&gr,key,1);g.set_discovery(true,true,"home");
+ Node n;sensor::Sensor sensor;sensor.state=1;
+ n.set_scan_discovery(true);n.set_scan_presets(1);n.init(&r0,key,&sensor,true);step(g,n,gr,r0,12000,key);
+ assert(g.radio_associated()&&!g.request_profile(Phy{868400,125,9,5,8}));
+ assert(g.request_profile(target));step(g,n,gr,r0,12000,key);assert(!g.migrating()&&g.active_phy()==Phy{}&&radio_phy(r0)==Phy{});
+ n.set_scan_presets(3);assert(g.request_profile(target));step(g,n,gr,r0,20000,key);
+ assert(!g.migrating()&&g.active_phy()==target&&radio_phy(r0)==target);
+ // Reboot to bootstrap hardware settings and sweep the finite catalog.
+ Node cold;sx126x::SX126x fresh;cold.set_scan_discovery(true);cold.set_scan_presets(3);cold.init(&fresh,key,&sensor,true);
+ expect_gateway_frequency=868400000;step(g,cold,gr,fresh,180000,key);expect_gateway_frequency=0;
+ assert(g.radio_associated()&&radio_phy(fresh)==target&&radio_phy(gr)==target&&g.session().request.boot>1);
+ sx126x::SX126x reboot_radio;Gateway reboot;reboot.set_scan_discovery(true);reboot.set_scan_presets(3);reboot.init(&reboot_radio,key,2);reboot.set_discovery(true,true,"home");assert(reboot.active_phy()==target);
+ cold.force_snapshot();step(reboot,cold,reboot_radio,fresh,120000,key);
+ assert(reboot.radio_associated()&&radio_phy(fresh)==target&&radio_phy(reboot_radio)==target);
+ std::cout<<"PASS: SCAN catalog consensus, peer-specific rejection, cold scan across modulation, gateway durable restore without windows\n";
 }
 int main(){
  Key key{};key.fill(42);sx126x::SX126x gr,nr;sensor::Sensor sensor;sensor.state=3.8f;Gateway g;Node n;g.init(&gr,key,1);n.init(&nr,key,&sensor);
@@ -380,28 +399,37 @@ int main(){
  manager.press(4); // Online member must not be removed; selection returns to None.
  assert(member_picker.published==0&&channel_gateway.member_identity(0)==member_identity);
  std::cout<<"PASS: native Select overload compatibility, startup index zero and member selection reset\n";
+ const auto no_op_tx=command_tx;
+ const auto no_op_nvs=nvs_values;
+ manager.choose_channel(9);manager.control(1,250); // Illegal occupied bandwidth at 869.525 MHz.
+ assert(!channel_gateway.migrating()&&manager.status()=="Invalid proposed frequency / bandwidth");
+ manager.press(5);assert(!channel_gateway.migrating()&&picker.published==9&&manager.desired_bandwidth()==250);
+ assert(command_tx==no_op_tx&&nvs_values==no_op_nvs);
+ manager.choose_channel(4);manager.control(1,125);manager.press(5);
+ assert(!channel_gateway.migrating()&&command_tx==no_op_tx&&nvs_values==no_op_nvs);
+ std::cout<<"PASS: invalid combined draft remains editable; unchanged profile Apply causes no TX or NVS write\n";
  const auto rearm_before=nr2.configurations;
- // User selection alone starts a coordinated migration. Selecting another
- // option while busy must neither replace the target nor start a second one.
+ // Stage changes without RF traffic. Apply submits the complete proposal.
  manager.choose_channel(4);assert(!channel_gateway.migrating()&&picker.published==4);
  drop_ack_frequency=869525000;manager.choose_channel(9);
- assert(channel_gateway.migrating()&&picker.published==9);
+ assert(!channel_gateway.migrating()&&picker.published==9&&channel_gateway.active_channel()==BOOTSTRAP_KHZ);
+ manager.press(5);assert(channel_gateway.migrating());
  manager.choose_channel(8);assert(channel_gateway.migrating()&&picker.published==9);
  step(channel_gateway,channel_reboot,gr2,nr2,200000,key);manager.loop();drop_ack_frequency=0;
  assert(channel_gateway.radio_associated()&&channel_gateway.active_channel()==BOOTSTRAP_KHZ&&picker.published==4);
  assert(nr2.configurations>=rearm_before+3); // retune, trial RX re-arm, recovery
- // A valid selection must also succeed without pressing a button.
- manager.choose_channel(8);assert(channel_gateway.migrating()&&picker.published==8);
+ // A valid selection is staged until explicit Apply.
+ manager.choose_channel(8);assert(!channel_gateway.migrating()&&picker.published==8);manager.press(5);assert(channel_gateway.migrating());
  step(channel_gateway,channel_reboot,gr2,nr2,12000,key);manager.loop();
  assert(!channel_gateway.migrating()&&channel_gateway.active_channel()==868500&&picker.published==8);
- manager.choose_channel(4);step(channel_gateway,channel_reboot,gr2,nr2,12000,key);manager.loop();
+ manager.choose_channel(4);manager.press(5);step(channel_gateway,channel_reboot,gr2,nr2,12000,key);manager.loop();
  assert(channel_gateway.active_channel()==BOOTSTRAP_KHZ&&picker.published==4);
  // Rejection by the peer also restores the Select, rather than leaving a
  // proposed channel that was never made active.
  channel_reboot.set_channel_mask(BOOTSTRAP_ONLY);
- manager.choose_channel(8);step(channel_gateway,channel_reboot,gr2,nr2,5000,key);manager.loop();
+ manager.choose_channel(8);manager.press(5);step(channel_gateway,channel_reboot,gr2,nr2,5000,key);manager.loop();
  assert(!channel_gateway.migrating()&&channel_gateway.active_channel()==BOOTSTRAP_KHZ&&picker.published==4);
- std::cout<<"PASS: automatic Select migration, no-op selection, busy guard, success and node rejection rollback\n";
+ std::cout<<"PASS: staged Select and explicit Apply, no-op selection, busy guard, success and node rejection rollback\n";
  channel_reboot.set_channel_mask(ALL_CHANNELS);
  std::cout<<"PASS: new-channel downlink loss reproduced (VERIFY lost); RX re-arm, automatic recovery and selector rollback\n";
  // SCAN mode never opens discovery windows. A cold client sweeps only the local
@@ -413,7 +441,7 @@ int main(){
  scan_node.set_scan_discovery(true);scan_node.init(&snr,key,&sensor,true);
  expect_gateway_frequency=869525000;step(scan_gw,scan_node,sgr,snr,100000,key);expect_gateway_frequency=0;
  assert(scan_gw.radio_associated()&&scan_gw.state().immediate&&snr.frequency==869525000);
- assert(!scan_gw.request_profile(Phy{869525,125,8,5,8})&&!scan_gw.migrating());
+ assert(!scan_gw.request_profile(Phy{869525,125,8,6,8})&&!scan_gw.migrating());
  scan_gw.ping();step(scan_gw,scan_node,sgr,snr,2000,key);assert(scan_gw.state().command_status.find("Confirmed")==0);
  assert(scan_gw.request_channel(868500));step(scan_gw,scan_node,sgr,snr,12000,key);
  assert(scan_gw.active_channel()==868500&&scan_gw.preferred_channel()==868500&&snr.frequency==868500000);
@@ -448,7 +476,7 @@ int main(){
  j.scan=false;assert(!decode_join(encode_join(j),decoded));
  j.profile.frequency=868300000;j.profile.sf=12;assert(!decode_join(encode_join(j),decoded));
  std::cout<<"PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile\n";
- test_multi(key,false);test_multi(key,true);test_phy_migration(key);
+ test_multi(key,false);test_multi(key,true);test_phy_migration(key);test_scan_profiles(key);
  test_transaction_restart(key,false,false);test_transaction_restart(key,false,true);test_transaction_restart(key,true,false);test_transaction_restart(key,true,true);
  std::cout<<"PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection\n";
  std::cout<<"PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend "<<RadioTx::mode()<<"\n";

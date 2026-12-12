@@ -35,13 +35,13 @@ void LoraRadio::setup(){
   if(member_action_sensor_)member_action_sensor_->publish_state("Idle - No membership action");
   publish_controls();
 }
-void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.5.1-rc4: %s; %s",active_profile().c_str(),status().c_str());}
+void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.5.1-rc5: %s; %s",active_profile().c_str(),status().c_str());}
 void LoraRadio::stage(Profile p){if(!ready_)return;if(!p.valid(cap_)){error_="Invalid bootstrap profile or TX limit; change rejected";return;}desired_=p;saved_=false;error_.clear();}
 void LoraRadio::stage_frequency(float x){
- // Legacy optional Number routes through the same validated gateway request.
+ // The optional legacy Number stages the same candidate as the Select.
  if(!gateway_||gateway_->migrating()||!std::isfinite(x)||x<868.09f||x>868.51f)return;
  auto khz=uint32_t(std::lround(x*1000));
- if(gateway_->request_channel(khz)){candidate_channel_=khz;last_migrating_=gateway_->migrating();}
+ if(lora_api_wire::channel_allowed(khz,channel_mask_)){candidate_channel_=khz;error_.clear();}
 }
 void LoraRadio::stage_bandwidth(float x){if(x==125||x==250)desired_.bandwidth_khz=uint16_t(x); }
 void LoraRadio::stage_sf(float x){if(!std::isfinite(x)||x<7||x>9||std::floor(x)!=x)return;auto p=desired_;p.sf=uint8_t(x);desired_=p;}
@@ -73,7 +73,7 @@ std::string LoraRadio::active_profile() const {
 std::string LoraRadio::status() const {
   if(!error_.empty())return error_;
   if(!ready_)return "Initializing";
-  if(gateway_){auto p=gateway_->active_phy();if(desired_.sf!=p.sf||desired_.bandwidth_khz!=p.bw||desired_.cr!=p.cr||desired_.preamble!=p.preamble)return "Modulation staged; apply modulation profile";}
+  if(gateway_){if(gateway_->migrating())return "Network profile migration in progress";auto p=proposed_phy();if(!p.valid(channel_mask_))return "Invalid proposed frequency / bandwidth";if(!gateway_->profile_allowed(p))return "Profile outside configured SCAN catalog";if(p!=gateway_->active_phy())return "Network profile staged; apply network profile";}
   if(!saved_)return "Local TX power not saved";
   return "Active profile saved";
 }
@@ -85,7 +85,9 @@ void LoraRadio::publish_controls(){
   if(active_sensor_)active_sensor_->publish_state(active_profile());
 }
 void LoraRadio::control(unsigned index,float value){
+  settle_proposal();
   if(index<5&&gateway_&&gateway_->migrating()){publish_controls();return;}
+  if(index<5)error_.clear();
   switch(index){
     case 0:stage_frequency(value);break; case 1:stage_bandwidth(value);break;
     case 2:stage_sf(value);break; case 3:stage_cr(value);break;
@@ -95,25 +97,36 @@ void LoraRadio::control(unsigned index,float value){
   publish_controls();
 }
 void LoraRadio::choose_channel(size_t index){
-  // Only an explicit Select control action initiates migration. Publishing the
-  // state during setup, recovery or a completed transaction never calls control().
-  // Do not queue another frequency change while a transaction is in progress.
+  settle_proposal();
+  // Changing the Select is purely local: no TX, retune or NVS write.
   if(!gateway_ || gateway_->migrating()){publish_controls();return;}
   for(auto f:lora_api_wire::OPERATING_CHANNELS){
     if(!lora_api_wire::channel_allowed(f,channel_mask_))continue;
     if(index--!=0)continue;
-    // Selecting the current operating channel is a no-op (no TX or NVS write).
-    if(f==gateway_->active_channel()){
-      candidate_channel_=f;publish_controls();return;
-    }
-    candidate_channel_=f;
-    // The gateway remains the sole owner of the coordinated migration. If it
-    // rejects the request (offline node, busy queue, etc.), restore the UI.
-    if(!gateway_->request_channel(f))candidate_channel_=gateway_->active_channel();
-    last_migrating_=gateway_->migrating();
-    publish_controls();return;
+    candidate_channel_=f;error_.clear();publish_controls();return;
   }
   publish_controls();
+}
+lora_api_wire::Phy LoraRadio::proposed_phy() const {
+  return {candidate_channel_,desired_.bandwidth_khz,desired_.sf,desired_.cr,desired_.preamble};
+}
+void LoraRadio::sync_proposal(){
+  if(!gateway_)return;
+  const auto p=gateway_->active_phy();candidate_channel_=p.khz;
+  desired_.bandwidth_khz=p.bw;desired_.sf=p.sf;desired_.cr=p.cr;desired_.preamble=p.preamble;
+}
+void LoraRadio::settle_proposal(){
+  // An HA action can arrive between gateway completion and the next UI poll.
+  if(gateway_&&last_migrating_&&!gateway_->migrating()){sync_proposal();error_.clear();last_migrating_=false;}
+}
+void LoraRadio::apply_network_profile(){
+  if(!gateway_||gateway_->migrating())return;
+  error_.clear();
+  const auto p=proposed_phy();
+  // Leave invalid drafts editable; an admitted transaction owns its immutable target.
+  if(!gateway_->request_profile(p)){error_=gateway_->migration_status();return;}
+  last_migrating_=gateway_->migrating();
+  if(!last_migrating_)sync_proposal();
 }
 void LoraRadio::choose_member(size_t index){
  selected_member_=0;selected_member_mac_.clear();
@@ -130,19 +143,20 @@ void LoraRadio::loop(){
   // The selector is a proposal while editing, but must reflect the actual channel
   // after a completed or aborted transaction, including automatic recovery.
   const bool recovered=migration!=last_migration_&&migration.find("Recovered on ")==0;
-  if(gateway_&&!migrating&&(last_migrating_||recovered)){candidate_channel_=gateway_->active_channel();auto p=gateway_->active_phy();desired_.sf=p.sf;desired_.bandwidth_khz=p.bw;desired_.cr=p.cr;desired_.preamble=p.preamble;publish_controls();}
+  if(gateway_&&!migrating&&(last_migrating_||recovered)){sync_proposal();error_.clear();publish_controls();}
   last_migrating_=migrating;
   if(migration!=last_migration_){last_migration_=migration;if(migration_sensor_)migration_sensor_->publish_state(migration);}
   if(active!=last_active_){last_active_=active;if(active_sensor_)active_sensor_->publish_state(active);}
 }
 void LoraRadio::press(unsigned index){
+  settle_proposal();
   if(index==0)save_and_apply();else if(index==1)restore_defaults();
-  else if(index==2||index==3){if(gateway_){
-    if(index==2)gateway_->request_channel(candidate_channel_);else gateway_->request_profile(lora_api_wire::Phy{});
-    last_migrating_=gateway_->migrating();
-    if(!last_migrating_)candidate_channel_=gateway_->active_channel();
+  else if(index==2||index==5)apply_network_profile(); // Legacy YAML Apply alias uses the same transaction.
+  else if(index==3){if(gateway_&&!gateway_->migrating()){
+    const lora_api_wire::Phy p{};error_.clear();
+    candidate_channel_=p.khz;desired_.bandwidth_khz=p.bw;desired_.sf=p.sf;desired_.cr=p.cr;desired_.preamble=p.preamble;
+    apply_network_profile();
   }}
-  else if(index==5){if(gateway_&&!gateway_->migrating()){auto p=gateway_->active_phy();p.bw=desired_.bandwidth_khz;p.sf=desired_.sf;p.cr=desired_.cr;p.preamble=desired_.preamble;gateway_->request_profile(p);last_migrating_=gateway_->migrating();if(!last_migrating_){p=gateway_->active_phy();desired_.bandwidth_khz=p.bw;desired_.sf=p.sf;desired_.cr=p.cr;desired_.preamble=p.preamble;}}}
   else if(index==4){
     const bool match=gateway_&&selected_member_&&gateway_->member_identity(selected_member_-1)==selected_member_mac_;
     const bool ok=match&&gateway_->forget_node(selected_member_-1);

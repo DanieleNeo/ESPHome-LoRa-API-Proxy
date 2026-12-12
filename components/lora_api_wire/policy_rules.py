@@ -5,6 +5,14 @@ import math
 # to additional channels; an authorization may not cover the whole plan.
 OPERATING_CHANNELS = (868100,868150,868200,868250,868300,868350,868400,868450,868500,869525)
 
+SCAN_MODULATIONS = ('SF7_BW125_CR45_P8','SF8_BW125_CR45_P8','SF9_BW125_CR45_P8','SF9_BW250_CR46_P12')
+
+def scan_presets(p):
+    return tuple(p.get('scan_modulations', SCAN_MODULATIONS))
+
+def scan_mask(p):
+    return sum(1 << i for i,v in enumerate(SCAN_MODULATIONS) if v in scan_presets(p))
+
 def allowed_channels(p):
     return tuple(p.get('allowed_operating_channels', OPERATING_CHANNELS if p['profile']=='EU868' else (868300,)))
 
@@ -13,6 +21,9 @@ def channel_mask(p):
 
 
 def policy_error(p):
+    presets=scan_presets(p)
+    if SCAN_MODULATIONS[0] not in presets or len(set(presets))!=len(presets) or any(v not in SCAN_MODULATIONS for v in presets):
+        return 'SCAN modulations must be unique qualified presets and include SF7_BW125_CR45_P8'
     channels=allowed_channels(p)
     if 868300 not in channels or len(set(channels))!=len(channels) or any(f not in OPERATING_CHANNELS for f in channels):
         return 'Operating channels must be unique qualified kHz values and include bootstrap 868300'

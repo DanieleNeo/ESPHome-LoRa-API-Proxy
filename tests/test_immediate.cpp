@@ -34,5 +34,11 @@ int main(){
  auto modern=p::entities(virtual_node);assert(modern.size()==legacy.size()+2);
  assert(modern[0].data!=legacy[0].data); // upper bound changed in NumberInfo
  assert(modern[3].type==61&&modern[3].data==p::ping_info().data);assert(modern[4].type==16);
+ // The finite catalog covers each admissible channel/profile pair once.
+ Phy q{};std::set<uint32_t> seen;
+ do {assert(scan_phy_allowed(q,ALL_CHANNELS,ALL_SCAN_PRESETS));assert(seen.insert(phy_code(q)).second);q=next_scan_phy(q,ALL_CHANNELS,ALL_SCAN_PRESETS);}while(q!=Phy{});
+ assert(seen.size()==37);
+ assert(!scan_phy_allowed(Phy{868300,125,9,5,8},ALL_CHANNELS,1));
+ assert(next_scan_phy(Phy{},BOOTSTRAP_ONLY,1)==Phy{});
  std::cout<<"PASS: immediate codec, session isolation, interleaved ACK/retry, capability bounds, ping, configurable airtime\n";
 }

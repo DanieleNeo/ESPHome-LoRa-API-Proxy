@@ -215,7 +215,7 @@ void LoraApiGateway::receive_join(const lora_api_wire::Bytes &packet,uint32_t no
  int slot=find_peer(h.mac);
  if(discovery_window_)for(unsigned i=0;i<MAX_NODES;++i)if(peers_[i].candidate.valid&&int(i)!=slot)return;
  if(slot<0){
-   if(!discovery_key(radio_key_,h.mac,false,k)||!unseal(k,packet,h,raw)||!decode_join(raw,m)||m.kind!=JoinKind::Request||m.network!=network_||m.scan!=scan_discovery_||m.profile.frequency!=(scan_discovery_?active_channel_*1000u:868300000u))return;
+   if(!discovery_key(radio_key_,h.mac,false,k)||!unseal(k,packet,h,raw)||!decode_join(raw,m)||m.kind!=JoinKind::Request||m.network!=network_||m.scan!=scan_discovery_||m.profile.phy()!=(scan_discovery_?active_phy_:Phy{}))return;
    // Admit new peers on the rendezvous window or operating SCAN channel.
    if(registered_nodes()&&peers_[0].replay.bound()&&nodes_[0].online&&!radio_associated(0))return;
    if(migrating())return;
@@ -228,7 +228,7 @@ void LoraApiGateway::receive_join(const lora_api_wire::Bytes &packet,uint32_t no
  if(peer().association.valid&&(h.mac!=peer().association.request.mac||h.boot<peer().association.request.boot))return;
  if(peer().candidate.valid&&uint32_t(now-peer().offer_created)<=10000u&&peer().candidate.node_matches(h)&&
     unseal(peer().candidate.up,packet,h,raw)&&decode_join(raw,m)&&m.kind==JoinKind::Confirm&&
-    m.network==network_&&m.scan==scan_discovery_&&m.profile.frequency==(scan_discovery_?active_channel_*1000u:868300000u)&&refers_to(m,peer().candidate.offer)&&h.seq>peer().candidate.request.seq){
+    m.network==network_&&m.scan==scan_discovery_&&m.profile.phy()==(scan_discovery_?active_phy_:Phy{})&&refers_to(m,peer().candidate.offer)&&h.seq>peer().candidate.request.seq){
   // A window join hands only this node off to the existing operating channel.
   // Retune outside the RX callback; other enrolled peers stay on their channel.
   if(discovery_window_)window_end_=now;
@@ -240,7 +240,7 @@ void LoraApiGateway::receive_join(const lora_api_wire::Bytes &packet,uint32_t no
   ESP_LOGI(TAG,"LoRa association confirmed, node epoch %u; slot %u, TCP %u, registered %u",unsigned(h.boot),selected_,unsigned(nodes_[selected_].port),registered_nodes());return;
  }
  if(!discovery_key(radio_key_,h.mac,false,k)||!unseal(k,packet,h,raw)||!decode_join(raw,m)||
-    m.kind!=JoinKind::Request||m.network!=network_||m.scan!=scan_discovery_||m.profile.frequency!=(scan_discovery_?active_channel_*1000u:868300000u))return;
+    m.kind!=JoinKind::Request||m.network!=network_||m.scan!=scan_discovery_||m.profile.phy()!=(scan_discovery_?active_phy_:Phy{}))return;
  if(peer().association.valid&&h.boot==peer().association.request.boot&&h.seq<=peer().association.request.seq)return;
  if(peer().candidate.valid&&uint32_t(now-peer().offer_created)<=10000u){
   // Do not let a competing/replayed request overwrite a live challenge.
@@ -253,7 +253,7 @@ void LoraApiGateway::receive_join(const lora_api_wire::Bytes &packet,uint32_t no
  if(!peer().candidate.derive(radio_key_,h,offer,network_))return;
  JoinMessage response;response.kind=JoinKind::Offer;response.network=network_;
  response.target=h.mac;response.epoch=h.boot;response.sequence=h.seq;
- response.scan=scan_discovery_;if(response.scan)response.profile.frequency=active_channel_*1000u;else if(discovery_window_){response.operating_khz=active_channel_;response.operating_phy=active_phy_;}raw=encode_join(response);
+ response.scan=scan_discovery_;if(response.scan)response.profile.set_phy(active_phy_);else if(discovery_window_){response.operating_khz=active_channel_;response.operating_phy=active_phy_;}raw=encode_join(response);
  peer().offer_packet.clear();if(!discovery_key(radio_key_,gateway_mac_,true,k)||!seal(k,offer,raw.data(),raw.size(),peer().offer_packet)){peer().candidate={};return;}
  peer().offer_created=now;peer().offer_due=now+250;peer().offer_pending=true;
  ESP_LOGD(TAG,"Authenticated join request; mode %s, channel %u kHz",scan_discovery_?"SCAN":"RENDEZVOUS",unsigned(scan_discovery_?active_channel_:BOOTSTRAP_KHZ));
@@ -273,7 +273,7 @@ void LoraApiGateway::restore_channel_preference(){
  if(nvs_open("lap_channel",NVS_READONLY,&h)==ESP_OK){
   if(nvs_get_u32(h,"preferred",&value)==ESP_OK){
    Phy p;if(channel_allowed(value,channel_mask_))p.khz=value;else if(!decode_phy(value,p))p.khz=0;
-   if(p.valid(channel_mask_)&&(!scan_discovery_||p.fixed_modulation())){preferred_phy_=p;preferred_channel_=p.khz;}
+   if(profile_allowed(p)){preferred_phy_=p;preferred_channel_=p.khz;}
   }
   nvs_close(h);
  }
@@ -297,7 +297,7 @@ bool LoraApiGateway::request_profile(const lora_api_wire::Phy &p){
  const auto khz=p.khz;
  using namespace lora_api_wire;
  if(migrating())return false;
- if(scan_discovery_&&!p.fixed_modulation()){migration_status_="SCAN requires fixed modulation in RC4";return false;}
+ if(scan_discovery_&&!scan_phy_allowed(p,channel_mask_,scan_presets_)){migration_status_="Profile outside configured SCAN catalog";return false;}
  if(!p.valid(channel_mask_)){migration_status_="Invalid operating profile or channel bandwidth";return false;}
  if(!control_ready_){migration_status_="Radio not ready";return false;}
  if(p==active_phy_)return true;
@@ -555,7 +555,7 @@ void LoraApiGateway::pump_command(uint32_t now){
   ++peer().command_attempts;n.status("Awaiting immediate confirmation");
   ++tx_started_;tx_kind_=TxKind::Command;tx_peer_=selected_;tx_seq_=peer().command_header.seq;finish_tx();
 }
-void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.5.1-rc4: virtual TCP %u, dynamic registry (up to 8 nodes), mDNS %s; duty budget %u ms/h",base_port_,mdns_discovery_?"enabled":"disabled",unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime and snapshot watermark",lora_api_wire::RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s; strict association %s",discovery_enabled_?"enabled":"disabled",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str(),(require_association_||scan_discovery_)?"yes":"no");}
+void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.5.1-rc5: virtual TCP %u, dynamic registry (up to 8 nodes), mDNS %s; duty budget %u ms/h",base_port_,mdns_discovery_?"enabled":"disabled",unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime and snapshot watermark",lora_api_wire::RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s; strict association %s",discovery_enabled_?"enabled":"disabled",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str(),(require_association_||scan_discovery_)?"yes":"no");}
 void LoraApiGateway::close_node(unsigned node){for(auto &c:clients_)if(c->index==node)c->dead=true;}
 // Cooperative ESPHome loop: LAN clients, then radio scheduling and dirty-state fan-out.
 // Native async is used when available; the legacy driver still blocks during airtime.

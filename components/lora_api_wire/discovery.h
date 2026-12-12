@@ -8,7 +8,12 @@ constexpr uint8_t DISCOVERY_VERSION=3, ASSOCIATED_VERSION=4;
 struct BootstrapProfile {
  uint32_t frequency=868300000, bandwidth=125000;
  uint8_t sf=7, cr=5, preamble=8;
- bool supported(bool scan=false) const {return (scan?(frequency%1000==0&&operating_channel(frequency/1000)):frequency==868300000)&&bandwidth==125000&&sf==7&&cr==5&&preamble==8;}
+ Phy phy() const {return Phy{frequency/1000u,uint16_t(bandwidth/1000u),sf,cr,preamble};}
+ void set_phy(const Phy &p){frequency=p.khz*1000u;bandwidth=p.bw*1000u;sf=p.sf;cr=p.cr;preamble=p.preamble;}
+ bool supported(bool scan=false) const {
+  if(frequency%1000u||bandwidth%1000u||bandwidth>250000u)return false;
+  return scan?scan_phy_allowed(phy(),ALL_CHANNELS,ALL_SCAN_PRESETS):phy()==Phy{};
+ }
 };
 enum class JoinKind:uint8_t { Request=1, Offer=2, Confirm=3 };
 struct JoinMessage {

@@ -29,3 +29,18 @@ import re
 header=(Path(__file__).resolve().parents[1]/'components/lora_api_wire/channel.h').read_text()
 assert tuple(map(int,re.search(r'OPERATING_CHANNELS=\{([^}]+)\}',header)[1].split(',')))==OPERATING_CHANNELS
 print('PASS: channel allowlists, bootstrap requirement and Python/C++ channel-plan parity')
+
+from policy_rules import SCAN_MODULATIONS, scan_mask
+assert scan_mask(p)==15
+assert scan_mask(dict(p,scan_modulations=[SCAN_MODULATIONS[0],SCAN_MODULATIONS[2]]))==5
+assert policy_error(dict(p,scan_modulations=[SCAN_MODULATIONS[1]]))
+assert policy_error(dict(p,scan_modulations=[SCAN_MODULATIONS[0]]*2))
+assert policy_error(dict(p,scan_modulations=[SCAN_MODULATIONS[0],'UNKNOWN']))
+print('PASS: finite SCAN modulation catalog, bootstrap preset and subset validation')
+
+rows=re.search(r'SCAN_PRESETS=\{([^;]+)\};',header)[1]
+parsed=['SF7_BW125_CR45_P8']
+for bw,sf,cr,pre in re.findall(r'Phy\{BOOTSTRAP_KHZ,(\d+),(\d+),(\d+),(\d+)\}',rows):
+    parsed.append(f'SF{sf}_BW{bw}_CR4{cr}_P{pre}')
+assert tuple(parsed)==SCAN_MODULATIONS
+print('PASS: Python/C++ SCAN preset parity')

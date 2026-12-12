@@ -14,6 +14,8 @@ class LoraApiNode : public Component {
   void set_discovery(bool enabled,const std::string &network){discovery_enabled_=enabled;network_=network;}
   void set_scan_discovery(bool scan){scan_discovery_=scan;}
   void set_channel_mask(uint16_t m){channel_mask_=m;}
+  void set_scan_presets(uint8_t m){scan_presets_=m;}
+  bool profile_allowed(const lora_api_wire::Phy &p)const{return p.valid(channel_mask_)&&(!scan_discovery_||lora_api_wire::scan_phy_allowed(p,channel_mask_,scan_presets_));}
   void set_radio(sx126x::SX126x *r){radio_=r;}
   void set_policy(int cap,uint32_t duty,int initial,int hardware,int profile){max_power_=cap;budget_.limit_ms=duty;power_=initial;hardware_max_=hardware;profile_=profile;}
   void set_identity(const std::string &n,const std::string &f){snapshot_.name=n;snapshot_.friendly=f;}
@@ -30,10 +32,13 @@ class LoraApiNode : public Component {
   TxKind tx_kind_=TxKind::None;
   void finish_tx();
   uint16_t channel_mask_=lora_api_wire::ALL_CHANNELS;
+  uint8_t scan_presets_=lora_api_wire::ALL_SCAN_PRESETS;
   uint32_t active_channel_=lora_api_wire::BOOTSTRAP_KHZ, pending_channel_=0, channel_deadline_=0, switch_due_=0;
   bool channel_trial_=false, channel_switch_ready_=false, channel_recover_=false;
   uint32_t join_handoff_=0;
-  lora_api_wire::Phy active_phy_{},pending_phy_{},handoff_phy_{};
+  lora_api_wire::Phy active_phy_{},pending_phy_{},handoff_phy_{},last_verified_phy_{};
+  bool scan_restore_=false;
+  uint8_t scan_preferred_retries_=0;
   bool tune(const lora_api_wire::Phy &p);
   int32_t migration_token_=0; uint32_t migration_lease_=0,trial_rearm_due_=0;
   bool migration_committed_=false,migration_verified_=false;

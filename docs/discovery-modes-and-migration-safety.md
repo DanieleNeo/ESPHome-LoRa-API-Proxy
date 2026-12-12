@@ -1,6 +1,6 @@
 # Discovery modes and migration safety — 0.5.1-rc1-fix1
 
-> Historical release notes. The current migration and discovery behavior is documented in [RC3](unanimous-migration-051-rc3.md).
+> Historical release notes. The current controls and SCAN catalog are documented in [RC5](network-manager-051-rc5.md).
 
 ## Scope and hardware incident
 

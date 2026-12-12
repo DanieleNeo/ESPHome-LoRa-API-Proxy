@@ -1,5 +1,7 @@
 # Shared PHY migration — 0.5.1-rc4
 
+> Historical release notes: RC5 replaces the automatic frequency Apply and fixed-modulation SCAN; see [RC5](network-manager-051-rc5.md).
+
 ## Upgrade and qualification scope
 
 Baseline: 0.5.1-rc3-fix1 (compiled and tested with one real tracker). Update the gateway then all clients before changing modulation. Return to the bootstrap PHY first if practical. Keep existing YAML, MAC/port registration, secrets, and NVS. A downgrade after changing modulation should first return the network to the full bootstrap PHY; older firmware cannot interpret the packed PHY record or the new handoff extension.

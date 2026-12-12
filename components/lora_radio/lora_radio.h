@@ -2,6 +2,7 @@
 #include "esphome/core/component.h"
 #include "esphome/components/sx126x/sx126x.h"
 #include "profile.h"
+#include "esphome/components/lora_api_wire/channel.h"
 #include "esphome/components/number/number.h"
 #include "esphome/components/button/button.h"
 #include "esphome/components/text_sensor/text_sensor.h"
@@ -41,7 +42,7 @@ class LoraRadio : public Component {
   void setup() override;
   void dump_config() override;
   float get_setup_priority() const override{return setup_priority::LATE;}
-  float desired_frequency() const{return desired_.frequency_khz/1000.0f;}
+  float desired_frequency() const{return candidate_channel_/1000.0f;}
   float desired_bandwidth() const{return desired_.bandwidth_khz;}
   float desired_sf() const{return desired_.sf;}
   float desired_cr() const{return desired_.cr;}
@@ -75,6 +76,10 @@ class LoraRadio : public Component {
   std::array<number::Number*,6> controls_{};
   text_sensor::TextSensor *status_sensor_=nullptr,*active_sensor_=nullptr;
   std::string error_;
+  lora_api_wire::Phy proposed_phy() const;
+  void sync_proposal();
+  void settle_proposal();
+  void apply_network_profile();
   void stage(Profile p);
   bool persist();
 };

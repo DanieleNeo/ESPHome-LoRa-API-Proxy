@@ -1,3 +1,10 @@
+# 0.5.1-rc5 — Unified network profile and finite SCAN catalog
+
+- Stage frequency and all shared modulation parameters; one `LoRa apply network profile` transaction. No retune or NVS write on Select/Number changes. Invalid or inadmissible drafts remain editable; after an admitted transaction completes or rolls back, synchronize every shared control with the actual profile. Local power remains independent. The legacy YAML `apply_modulation` key is retained.
+- SCAN supports four bounded modulation presets, configurable through `radio_policy.scan_modulations`, crossed only with qualified allowed channels. Full PHY authenticated in Request/Offer/Confirm; each node independently validates its catalog before READY. No gateway windows in SCAN. Prefer the last confirmed PHY in RAM with bounded jittered retries before a sweep; cold boot starts on the common bootstrap PHY.
+- Keep the existing RC4 PHY limits, NVS encoding and airtime policy. Improve node migration logs to include the full PHY. No new required YAML settings. Update both firmware builds before SCAN modulation migration.
+- RC4 single-node shared PHY transaction confirmed in field logs; RC5 host qualification is not a target build. Multi-node hardware, expanded SF range, fast authenticated reboot beacon and spectrum/network survey remain pending. See `docs/network-manager-051-rc5.md`.
+
 # 0.5.1-rc4 — Qualified shared PHY migration
 
 - Extend unanimous transactions to frequency, SF7–9, BW125/250, CR4/5–4/8 and preamble 8–32 in RENDEZVOUS mode; separate operation codes and atomic persisted PHY, authenticated full-profile handoff.

@@ -44,3 +44,7 @@ The v2 frame layout is unchanged. Standalone control operations 6–9 represent 
 ## 0.5.1-rc4 shared PHY extension
 
 Operations 10–13 carry a canonical authenticated PHY token and use the same unanimous phases as RC3. A packed PHY decision is saved atomically in the existing NVS preferred key; the authenticated JOIN_OFFER extension 3 announces it to rendezvous clients. Fixed-modulation operations and discovery formats are retained. The rolling-hour ledger uses the physically tuned PHY, including during rendezvous windows. See [RC4 exact encoding, timing and restrictions](phy-migration-051-rc4.md).
+
+## 0.5.1-rc5 finite SCAN extension
+
+The authenticated v3 join body retains its byte layout and marker 1 for SCAN. In SCAN mode its existing frequency, bandwidth, SF, CR and preamble fields now describe the entire physically tuned catalog PHY, not only a fixed-modulation channel. Request, Offer and Confirm must match that PHY exactly. RENDEZVOUS frames and the existing offer-only handoff extensions are unchanged. PREPARE and COMMIT check local catalog membership in addition to the local channel mask. No change to operation token encoding, data frames, epoch or NVS record layout. Update all participants before a non-default SCAN PHY migration; old SCAN clients cannot discover a non-default modulation. See [RC5](network-manager-051-rc5.md).

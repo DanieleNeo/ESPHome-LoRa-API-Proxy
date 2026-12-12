@@ -5,18 +5,22 @@ PASS: control/receipt codec, bounds, duplicate/replay guard, descriptor recovery
 PASS: immediate codec, session isolation, interleaved ACK/retry, capability bounds, ping, configurable airtime
 PASS: EU868 ERP/duty policy, explicit authorized/lab caps, hardware ceiling
 PASS: channel allowlists, bootstrap requirement and Python/C++ channel-plan parity
+PASS: finite SCAN modulation catalog, bootstrap preset and subset validation
+PASS: Python/C++ SCAN preset parity
 PASS: proxy standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: tracker standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: no required packages; legacy package files still available
 PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel verification receipt recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration
 PASS: native Select overload compatibility, startup index zero and member selection reset
-PASS: automatic Select migration, no-op selection, busy guard, success and node rejection rollback
+PASS: invalid combined draft remains editable; unchanged profile Apply causes no TX or NVS write
+PASS: staged Select and explicit Apply, no-op selection, busy guard, success and node rejection rollback
 PASS: new-channel downlink loss reproduced (VERIFY lost); RX re-arm, automatic recovery and selector rollback
 PASS: SCAN discovery on saved non-bootstrap channel without gateway windows; ping, migration, rollback to previous verified channel, restart and mode mismatch rejection
 PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile
 PASS: three-node RENDEZVOUS enrollment, independent telemetry/keys/commands, stable API ports, unanimous prepare/commit/verify/finalize, rejection, offline member, reboot and explicit removal
 PASS: three-node SCAN enrollment, independent telemetry/keys/commands, stable API ports, unanimous prepare/commit/verify/finalize, rejection, offline member, reboot and explicit removal
-PASS: three-node shared PHY migration, same-frequency SF/BW/CR/preamble changes, rendezvous handoff, failed VERIFY rollback, durable restore and bootstrap return
+PASS: three-node shared PHY migration, combined frequency/SF/BW/CR/preamble changes, rendezvous handoff, failed VERIFY rollback, durable restore and bootstrap return
+PASS: SCAN catalog consensus, peer-specific rejection, cold scan across modulation, gateway durable restore without windows
 PASS: RENDEZVOUS new peers on operating channel and gateway reboot before durable migration decision
 PASS: RENDEZVOUS new peers on operating channel and gateway reboot after durable migration decision
 PASS: SCAN new peers on operating channel and gateway reboot before durable migration decision
@@ -25,16 +29,19 @@ PASS: durable airtime across reboot, failed storage blocks TX, persisted snapsho
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend legacy synchronous
 PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel verification receipt recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration
 PASS: native Select overload compatibility, startup index zero and member selection reset
-PASS: automatic Select migration, no-op selection, busy guard, success and node rejection rollback
+PASS: invalid combined draft remains editable; unchanged profile Apply causes no TX or NVS write
+PASS: staged Select and explicit Apply, no-op selection, busy guard, success and node rejection rollback
 PASS: new-channel downlink loss reproduced (VERIFY lost); RX re-arm, automatic recovery and selector rollback
 PASS: SCAN discovery on saved non-bootstrap channel without gateway windows; ping, migration, rollback to previous verified channel, restart and mode mismatch rejection
 PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile
 PASS: three-node RENDEZVOUS enrollment, independent telemetry/keys/commands, stable API ports, unanimous prepare/commit/verify/finalize, rejection, offline member, reboot and explicit removal
 PASS: three-node SCAN enrollment, independent telemetry/keys/commands, stable API ports, unanimous prepare/commit/verify/finalize, rejection, offline member, reboot and explicit removal
-PASS: three-node shared PHY migration, same-frequency SF/BW/CR/preamble changes, rendezvous handoff, failed VERIFY rollback, durable restore and bootstrap return
+PASS: three-node shared PHY migration, combined frequency/SF/BW/CR/preamble changes, rendezvous handoff, failed VERIFY rollback, durable restore and bootstrap return
+PASS: SCAN catalog consensus, peer-specific rejection, cold scan across modulation, gateway durable restore without windows
 PASS: RENDEZVOUS new peers on operating channel and gateway reboot before durable migration decision
 PASS: RENDEZVOUS new peers on operating channel and gateway reboot after durable migration decision
 PASS: SCAN new peers on operating channel and gateway reboot before durable migration decision
 PASS: SCAN new peers on operating channel and gateway reboot after durable migration decision
 PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend native async
+PASS: Python source syntax
