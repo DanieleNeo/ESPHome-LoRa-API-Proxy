@@ -1,4 +1,4 @@
-/* Standalone Lovelace card for the passive RSSI probe. No external dependencies. */
+/* Lovelace card for standalone and shared passive RSSI surveys. No external dependencies. */
 function decodeLoRaSurvey(states) {
   if (!Array.isArray(states) || states.length !== 6) return null;
   let boot, seq, step, first, bins = [];
@@ -26,7 +26,7 @@ class LoRaSurveyCard extends HTMLElement {
       <div style="font-size:18px;font-weight:600">LoRa Spectrum Survey</div>
       <div id="status" style="font-size:13px;color:var(--secondary-text-color)">Waiting for complete sweep</div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-        <button id="start">Start</button><button id="stop">Stop</button>
+        <button id="start">Start</button><button id="single" hidden>Single sweep</button><button id="stop">Stop</button>
         <select id="mode" aria-label="Trace"><option value="mean">Average</option><option value="peak">Peak</option><option value="floor">Noise floor (P10)</option><option value="hold">Max Hold</option><option value="occupancy">Occupancy %</option></select>
         <button id="clear">Clear history</button><button id="csv">CSV</button>
       </div>
@@ -37,6 +37,8 @@ class LoRaSurveyCard extends HTMLElement {
       </div></ha-card>`;
     const q=id=>this.querySelector('#'+id);this.q=q;
     q('start').onclick=()=>this.press(config.start);q('stop').onclick=()=>this.press(config.stop);
+    q('single').hidden=!config.single;q('single').onclick=()=>this.press(config.single);
+    if(config.single)q('start').textContent='Start hybrid';
     q('start').disabled=!config.start;q('stop').disabled=!config.stop;
     q('mode').onchange=e=>{this.mode=e.target.value;this.draw();};
     q('clear').onclick=()=>{this.history=[];this.hold=this.frame?this.frame.bins.map(b=>b.peak):[];this.draw();};
@@ -48,13 +50,13 @@ class LoRaSurveyCard extends HTMLElement {
     this._hass=hass;if(!this.config||!this.q)return;
     const raw=this.config.entities.map(id=>hass.states[id]?.state||'');
     const frame=decodeLoRaSurvey(raw), key=raw.join('|');
-    if(!frame){this.q('status').textContent='Waiting for coherent sweep (missing, unavailable or mixed chunks)';return;}
+    const stat=this.config.status?hass.states[this.config.status]?.state:'';
+    if(!frame){this.q('status').textContent=`${stat||'Waiting'} · Waiting for coherent sweep (missing, unavailable or mixed chunks)`;return;}
     if(key!==this.lastKey){
       if(!this.frame||this.frame.boot!==frame.boot||this.frame.first!==frame.first||this.frame.step!==frame.step||this.frame.bins.length!==frame.bins.length||frame.seq<this.frame.seq){this.history=[];this.hold=[];}
       this.frame=frame;this.lastKey=key;this.history.unshift(frame);this.history.length=Math.min(60,this.history.length);
       this.hold=frame.bins.map((b,i)=>Math.max(b.peak,this.hold[i]??-127.5));this.draw();
     }
-    const stat=this.config.status?hass.states[this.config.status]?.state:'';
     this.q('status').textContent=`${stat||'Last complete sweep'} · #${frame.seq} · ${frame.bins.length} bins · ${frame.step} kHz step`;
   }
   draw(){

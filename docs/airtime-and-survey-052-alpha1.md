@@ -61,3 +61,5 @@ Host C++ codec, policy and actual gateway/node simulator regressions (legacy syn
 References for the new independent receive-only implementation:
 - Semtech SX126x driver, command and status definitions: https://github.com/Lora-net/sx126x_driver/blob/master/src/sx126x.c
 - ESPHome SPI external component architecture: https://developers.esphome.io/architecture/components/spi/
+
+**Alpha2 update:** shared gateway scanning is now available; see [shared survey guide](shared-survey-052-alpha2.md). Add `lora_survey_core` to the independent probe's explicit component allowlist when upgrading to alpha2.

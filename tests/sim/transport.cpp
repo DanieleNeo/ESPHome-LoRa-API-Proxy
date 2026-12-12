@@ -4,6 +4,7 @@
 #include "../../components/lora_api_gateway/lora_api_gateway.h"
 #include "../../components/lora_api_node/lora_api_node.h"
 #include "../../components/lora_radio/lora_radio.h"
+#include "../../components/lora_gateway_survey/lora_gateway_survey.h"
 #include "nvs.h"
 #include "esp_mac.h"
 #include "esphome/core/hal.h"
@@ -38,6 +39,10 @@ static Phy radio_phy(const sx126x::SX126x &r){return {r.frequency/1000u,uint16_t
 struct Frame {sx126x::SX126x *source;Bytes packet;uint32_t due;uint32_t frequency;Phy phy;};
 static std::deque<Frame> air;
 uint32_t esphome::millis(){return clock_ms;}
+void esphome::delay(uint32_t t){clock_ms+=t;}void esphome::delayMicroseconds(uint32_t){}
+static bool busy_gpio=false,dio_gpio=false;
+int gpio_get_level(int pin){return pin==13?busy_gpio:dio_gpio;}
+
 void mock_log(const char*,const char*,...){}
 bool sensor::Sensor::has_state(){return true;}
 int esp_read_mac(uint8_t *p,int){std::copy(fake_mac.begin(),fake_mac.end(),p);return ESP_OK;}
@@ -385,6 +390,53 @@ static void test_airtime_recovery(const Key &key){
  lab.lab_command(true);step(lab,tracker,gr2,nr2,10000,key);assert(tracker.override_active()&&lab.state().airtime_override.value==1);
  std::cout<<"PASS: exhausted cold boot recovers after expiry; EU868 override denied; opt-in laboratory local recovery, authenticated remote disable/enable and diagnostic receipts\n";
 }
+static void test_shared_survey(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;
+ sx126x::SX126x radio;Gateway gw;gw.init(&radio,key,1);
+ lora_gateway_survey::GatewaySurvey survey;text_sensor::TextSensor status;std::array<text_sensor::TextSensor,6> chunks;
+ survey.set_gateway(&gw);survey.set_busy_gpio(13);survey.set_dio1_gpio(14);survey.set_status(&status);
+ for(unsigned i=0;i<6;++i)survey.set_chunk(i,&chunks[i]);
+ survey.set_plan(868250,868350,50,3,4,10,5,1500,190);survey.setup();
+#if LAP_NATIVE_ASYNC
+ assert(survey.is_failed()&&!gw.survey_owned());std::cout<<"PASS: shared survey explicitly disabled on unqualified native async driver\n";
+#else
+ assert(!survey.is_failed()&&status.published=="Gateway mode - idle");
+ survey.start(true);dio_gpio=true;for(int i=0;i<150;++i){++clock_ms;gw.loop();survey.loop();}assert(!gw.survey_owned()&&radio.spi_frames.empty());dio_gpio=false;
+ for(int i=0;i<500;++i){++clock_ms;gw.loop();survey.loop();}
+ assert(!gw.survey_owned()&&status.published=="Gateway mode - sweep complete"&&radio.frequency==868300000);
+ assert(chunks[0].published=="1234:1:868250:50:3:c8c8c800c8c8c800c8c8c800");
+ for(const auto &f:radio.spi_frames)assert(f[0]!=0x83&&f[0]!=0xd1&&f[0]!=0xd2);
+ survey.start(false);survey.loop();assert(gw.survey_owned()&&!gw.can_apply_local_power()&&!gw.request_profile(Phy{868500,125,7,5,8}));survey.stop();assert(!gw.survey_owned());
+ survey.start(true);radio.bad_survey_sample=true;for(int i=0;i<80;++i){++clock_ms;gw.loop();survey.loop();}assert(!gw.survey_owned()&&status.published=="Survey RSSI read failed");radio.bad_survey_sample=false;
+ survey.start(true);survey.loop();radio.bad_restore_sample=true;survey.stop();assert(gw.survey_owned()&&status.published.find("Radio restore failed")==0);radio.bad_restore_sample=false;
+ for(int i=0;i<5100;++i){++clock_ms;gw.loop();survey.loop();}assert(!gw.survey_owned()&&status.published=="Gateway mode - restored after error");
+ survey.set_plan(863000,865000,50,3,4,10,5,1500,190);survey.start(false);
+ for(int i=0;i<7000&&chunks[0].published.find("1234:2:")!=0;++i){++clock_ms;gw.loop();survey.loop();}assert(chunks[0].published.find("1234:2:")==0);survey.stop();assert(!gw.survey_owned());
+ // Overlong exclusive scan must abort without publishing an incomplete frame.
+ const auto prior_frame=chunks[0].published;
+ survey.set_plan(863000,870000,50,3,32,15,10,1500,190);survey.start(true);
+ for(int i=0;i<20500;++i){++clock_ms;gw.loop();survey.loop();}
+ assert(!gw.survey_owned()&&status.published.find("Single sweep exceeded")==0&&chunks[0].published==prior_frame);
+ // BUSY becoming stuck after a lease starts is bounded; no TX until RX is verified.
+ survey.set_plan(868250,868350,50,3,4,10,5,1500,190);survey.start(true);survey.loop();assert(gw.survey_owned());busy_gpio=true;
+ for(int i=0;i<80;++i){++clock_ms;gw.loop();survey.loop();}assert(gw.survey_owned()&&status.published.find("Radio restore failed")==0);busy_gpio=false;
+ for(int i=0;i<5100;++i){++clock_ms;gw.loop();survey.loop();}assert(!gw.survey_owned());
+ std::cout<<"PASS: bounded single sweep, no incomplete publication, BUSY failure and fail-closed restoration\n";
+ // Verify live transport and restoration of a non-bootstrap committed PHY.
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;
+ sx126x::SX126x gr,nr;Gateway linked;Node node;sensor::Sensor sens;sens.state=3.8;
+ linked.init(&gr,key,1);linked.set_discovery(true,true,"home");node.init(&nr,key,&sens,true);
+ step(linked,node,gr,nr,30000,key);assert(linked.radio_associated());
+ const Phy target{868400,125,8,5,8};assert(linked.request_profile(target));step(linked,node,gr,nr,16000,key);assert(linked.active_phy()==target&&linked.radio_associated());
+ lora_gateway_survey::GatewaySurvey live;live.set_gateway(&linked);live.set_busy_gpio(13);live.set_dio1_gpio(14);live.set_status(&status);live.set_plan(868250,868350,50,3,4,10,5,1500,190);live.setup();
+ live.start(false);for(int i=0;i<2500&&!linked.survey_owned();++i){step(linked,node,gr,nr,10,key);live.loop();}
+ assert(linked.survey_owned());const auto saved=nvs_values["lap_channel/preferred"];const auto tx_before=command_tx;linked.ping();live.loop();
+ for(int i=0;i<1000&&linked.state().command_status.find("Confirmed")!=0;++i){step(linked,node,gr,nr,10,key);live.loop();}
+ live.stop();assert(!linked.survey_owned()&&linked.radio_associated()&&linked.active_phy()==target&&nvs_values["lap_channel/preferred"]==saved&&command_tx>tx_before&&linked.state().command_status.find("Confirmed")==0);
+ std::cout<<"PASS: live associated node command preempts hybrid scan, committed PHY and NVS preserved\n";
+ std::cout<<"PASS: actual shared survey scheduler, exclusive lease, DIO gating, no TX, sweep chunks, migration/power guard, error restoration and hybrid slices\n";
+#endif
+}
 int main(){
  Key key{};key.fill(42);sx126x::SX126x gr,nr;sensor::Sensor sensor;sensor.state=3.8f;Gateway g;Node n;g.init(&gr,key,1);n.init(&nr,key,&sensor);
  step(g,n,gr,nr,18000,key);assert(g.state().online&&g.state().immediate&&g.state().max_power==14&&g.state().power.value==10);
@@ -583,7 +635,7 @@ int main(){
  j.scan=false;assert(!decode_join(encode_join(j),decoded));
  j.profile.frequency=868300000;j.profile.sf=12;assert(!decode_join(encode_join(j),decoded));
  std::cout<<"PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile\n";
- test_airtime_recovery(key);test_restart_admission(key);test_restart_hint(key,false);test_restart_hint(key,true);
+ test_shared_survey(key);test_airtime_recovery(key);test_restart_admission(key);test_restart_hint(key,false);test_restart_hint(key,true);
  test_multi_restart_hint(key,false);test_multi_restart_hint(key,true);
  test_multi(key,false);test_multi(key,true);test_phy_migration(key);test_scan_profiles(key);
  test_transaction_restart(key,false,false);test_transaction_restart(key,false,true);test_transaction_restart(key,true,false);test_transaction_restart(key,true,true);

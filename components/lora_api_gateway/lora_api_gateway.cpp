@@ -145,7 +145,7 @@ std::string LoraApiGateway::membership_summary()const{
  return out.empty()?"No registered nodes":out;
 }
 bool LoraApiGateway::forget_node(unsigned slot){
- if(slot>=MAX_NODES||migrating()||discovery_window_||nodes_[slot].online||!peers_[slot].replay.bound()||!radio_idle())return false;
+ if(slot>=MAX_NODES||survey_owned_||migrating()||discovery_window_||nodes_[slot].online||!peers_[slot].replay.bound()||!radio_idle())return false;
  // Never implicitly evict an offline member. This is an explicit admin operation.
  if(peers_[slot].candidate.valid||!peers_[slot].replay.forget())return false;
  close_node(slot);if(slot&&listeners_[slot]>=0){::close(listeners_[slot]);listeners_[slot]=-1;}
@@ -166,6 +166,7 @@ bool LoraApiGateway::can_schedule_command()const{
 // Receive path: parse, authenticate, reassemble, validate schema, publish cached state.
 // Radio operations are scheduled later in loop(), outside the packet callback.
 void LoraApiGateway::receive_packet(const std::vector<uint8_t>&packet,float rssi,float snr){
+  if(survey_owned_)return;
   finish_tx();
   if(is_failed())return;
   using namespace lora_api_wire;
@@ -324,10 +325,30 @@ bool LoraApiGateway::save_channel_preference(uint32_t khz){
  return e==ESP_OK;
 }
 bool LoraApiGateway::tune(const lora_api_wire::Phy &p){if(!lora_api_wire::tune_phy(radio_,p))return false;budget_.phy=p;return true;}
+bool LoraApiGateway::survey_acquire(){
+#if LAP_NATIVE_ASYNC
+ return false; // Shared SPI access is qualified only against the legacy driver.
+#else
+ if(survey_owned_||survey_should_yield()||is_failed()||!control_ready_||migrating()||discovery_window_||!radio_idle()||!tx_.ready(radio_))return false;
+ for(const auto &p:peers_)if(p.candidate.valid)return false;
+ if(restart_remaining_)return false;
+ if(!scan_discovery_&&active_phy_!=lora_api_wire::Phy{}&&lora_api_wire::deadline_reached(millis(),next_window_))return false;
+ survey_owned_=true;return true;
+#endif
+}
+bool LoraApiGateway::survey_should_yield() const{
+ for(const auto &p:peers_)if(!p.commands.empty()||p.queued!=lora_api_wire::Operation::None)return true;
+ return false;
+}
+bool LoraApiGateway::survey_restore(){
+ if(!survey_owned_)return false;
+ return tune(active_phy_);
+}
 bool LoraApiGateway::request_channel(uint32_t khz){auto p=active_phy_;p.khz=khz;return request_profile(p);}
 bool LoraApiGateway::request_profile(const lora_api_wire::Phy &p){
  const auto khz=p.khz;
  using namespace lora_api_wire;
+ if(survey_owned_){migration_status_="Survey owns radio; stop survey or retry";return false;}
  if(migrating())return false;
  if(scan_discovery_&&!scan_phy_allowed(p,channel_mask_,scan_presets_)){migration_status_="Profile outside configured SCAN catalog";return false;}
  if(!p.valid(channel_mask_)){migration_status_="Invalid operating profile or channel bandwidth";return false;}
@@ -590,7 +611,7 @@ void LoraApiGateway::pump_command(uint32_t now){
   ++peer().command_attempts;n.status("Awaiting immediate confirmation");
   ++tx_started_;tx_kind_=TxKind::Command;tx_peer_=selected_;tx_seq_=peer().command_header.seq;finish_tx();
 }
-void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.5.2-alpha1-fix1: virtual TCP %u, dynamic registry (up to 8 nodes), mDNS %s; duty budget %u ms/h",base_port_,mdns_discovery_?"enabled":"disabled",unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime and snapshot watermark",lora_api_wire::RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s; strict association %s",discovery_enabled_?"enabled":"disabled",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str(),(require_association_||scan_discovery_)?"yes":"no");}
+void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.5.2-alpha2: virtual TCP %u, dynamic registry (up to 8 nodes), mDNS %s; duty budget %u ms/h",base_port_,mdns_discovery_?"enabled":"disabled",unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime and snapshot watermark",lora_api_wire::RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s; strict association %s",discovery_enabled_?"enabled":"disabled",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str(),(require_association_||scan_discovery_)?"yes":"no");}
 void LoraApiGateway::close_node(unsigned node){for(auto &c:clients_)if(c->index==node)c->dead=true;}
 // Cooperative ESPHome loop: LAN clients, then radio scheduling and dirty-state fan-out.
 // Native async is used when available; the legacy driver still blocks during airtime.
@@ -610,7 +631,7 @@ void LoraApiGateway::loop(){
   update_mdns(now);
   for(auto &c:clients_)c->pump(nodes_[c->index],context_,now,*this);
   if(rx_guard_active_&&lora_api_wire::deadline_reached(now,rx_guard_until_))rx_guard_active_=false;
-  if(!pump_channel(now)&&!rx_guard_active_){
+  if(!survey_owned_&&!pump_channel(now)&&!rx_guard_active_){
     const auto started=tx_started_;
     // One half-duplex radio, round-robin peers within each priority class.
     // ACKs first, then join offers, then commands. Never use another peer's keys or buffers.

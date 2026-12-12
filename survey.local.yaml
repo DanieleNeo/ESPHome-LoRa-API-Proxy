@@ -21,7 +21,7 @@ external_components:
   - source:
       type: local
       path: components
-    components: [lora_survey]
+    components: [lora_survey, lora_survey_core]
 spi:
   clk_pin: GPIO9
   mosi_pin: GPIO10

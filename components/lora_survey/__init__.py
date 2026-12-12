@@ -6,7 +6,7 @@ from esphome import pins
 from esphome.const import CONF_ID
 from esphome.components import spi, button, text_sensor
 DEPENDENCIES = ['esp32', 'spi']
-AUTO_LOAD = ['button', 'text_sensor']
+AUTO_LOAD = ['button', 'text_sensor', 'lora_survey_core']
 ns = cg.esphome_ns.namespace('lora_survey')
 Survey = ns.class_('LoraSurvey', cg.Component, spi.SPIDevice)
 SurveyButton = ns.class_('SurveyButton', button.Button)

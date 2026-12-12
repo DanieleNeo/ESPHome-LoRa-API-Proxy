@@ -1,0 +1,12 @@
+type: custom:lora-survey-card
+entities:
+  - sensor.loragw866_lora_survey_chunk_1
+  - sensor.loragw866_lora_survey_chunk_2
+  - sensor.loragw866_lora_survey_chunk_3
+  - sensor.loragw866_lora_survey_chunk_4
+  - sensor.loragw866_lora_survey_chunk_5
+  - sensor.loragw866_lora_survey_chunk_6
+status: sensor.loragw866_lora_survey_status
+start: button.loragw866_lora_survey_start
+single: button.loragw866_lora_survey_single_sweep
+stop: button.loragw866_lora_survey_stop

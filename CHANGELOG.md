@@ -1,3 +1,9 @@
+# 0.5.2-alpha2 — Shared gateway spectrum survey
+
+- Optional legacy SX126x receive-only scanner with shared radio leases, Hybrid and bounded Single sweep, explicit start/stop, transport priority and verified RX restoration. Failed restoration inhibits radio scheduling and retries; native LAN API/OTA remain configured. No protocol/policy/NVS changes. No tracker rebuild from alpha1-fix1.
+- Common survey statistics and chunk codec, optional `single` Lovelace action and live status, full remote/local shared gateway examples. Standalone probe retains its function; explicitly include `lora_survey_core` in its external component allowlist.
+- Simulated hardware, host regression and card tests pass; target ESPHome validation/compilation, RF and HA testing pending. Continuous exclusive network-coordinated suspension and async shared radio are deferred. See `docs/shared-survey-052-alpha2.md`.
+
 # 0.5.2-alpha1-fix1 — Xtensa airtime checkpoint compilation fix
 
 - Specify the `uint32_t` template argument of `std::min` in `DurableAirtimeBudget::reserve`; on Xtensa the literal is `unsigned int` while the rounded expression is `unsigned long`. Preserve the existing rounding and cap.

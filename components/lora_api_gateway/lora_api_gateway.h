@@ -42,7 +42,13 @@ class LoraApiGateway : public Component {
   uint32_t preferred_channel() const{return preferred_channel_;}
   const std::string &migration_status()const{return migration_status_;}
   bool migrating()const{return requested_channel_!=0;}
-  bool can_apply_local_power()const{return !migrating()&&!discovery_window_&&radio_idle();}
+  bool survey_acquire();
+  bool survey_restore();
+  bool survey_should_yield() const;
+  void survey_finish(){survey_owned_=false;}
+  bool survey_owned()const{return survey_owned_;}
+  sx126x::SX126x *survey_radio()const{return radio_;}
+  bool can_apply_local_power()const{return !survey_owned_&&!migrating()&&!discovery_window_&&radio_idle();}
   void queue_command(const protocol::Message &m,unsigned slot=0);
   void set_key_byte(unsigned i,uint8_t v){if(i<key_.size())key_[i]=v;}
   void set_radio_key_byte(unsigned i,uint8_t v){if(i<radio_key_.size())radio_key_[i]=v;}
@@ -61,6 +67,7 @@ class LoraApiGateway : public Component {
   void setup() override;void loop() override;void dump_config() override;
   float get_setup_priority() const override{return setup_priority::AFTER_WIFI;}
  protected:
+  bool survey_owned_=false;
   enum class TxKind { None, Response, Command, JoinOffer, Restart };
   TxKind tx_kind_=TxKind::None;
   bool rx_guard_active_=false;

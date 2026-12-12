@@ -23,7 +23,7 @@ external_components:
       url: !secret lora_proxy_repository
       ref: !secret lora_proxy_ref
     refresh: always
-    components: [lora_survey]
+    components: [lora_survey, lora_survey_core]
 spi:
   clk_pin: GPIO9
   mosi_pin: GPIO10
