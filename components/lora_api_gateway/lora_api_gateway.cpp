@@ -85,7 +85,7 @@ void LoraApiGateway::setup(){
   int fd=::socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);int one=1;
   sockaddr_in addr{};addr.sin_family=AF_INET;addr.sin_port=htons(n.port);addr.sin_addr.s_addr=htonl(INADDR_ANY);
   if(fd<0||!nonblock(fd)||::setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&one,sizeof(one))<0||::bind(fd,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))<0||::listen(fd,3)<0){if(fd>=0)::close(fd);ESP_LOGE(TAG,"Cannot listen on %u",n.port);mark_failed();return;}
-  listeners_[0]=fd;ESP_LOGI(TAG,"Waiting for authenticated tracker on TCP %u",n.port);
+  listeners_[0]=fd;ESP_LOGI(TAG,"Waiting for authenticated LoRa node on TCP %u",n.port);
 }
 void LoraApiGateway::receive_packet(const std::vector<uint8_t>&packet,float rssi,float snr){
   if(is_failed())return;
@@ -95,17 +95,19 @@ void LoraApiGateway::receive_packet(const std::vector<uint8_t>&packet,float rssi
   lora_api_wire::Snapshot snap;if(!lora_api_wire::decode(joined,snap))return;
   auto &n=nodes_[0];std::vector<Entity> proposed;std::set<uint32_t> keys;
   for(const auto &f:snap.fields){Entity e;e.id=f.id;e.name=f.name;e.unit=f.unit;e.device_class=f.cls;e.key=entity_key(f.id);e.decimals=f.decimals;e.timeout_ms=420000;if(!e.key||!keys.insert(e.key).second)return;proposed.push_back(std::move(e));}
+  append_link_diagnostics(proposed,keys);
   bool schema=n.name!=snap.name||n.friendly!=snap.friendly||n.sensors.size()!=proposed.size();
-  if(!schema)for(size_t i=0;i<proposed.size();i++){auto &a=n.sensors[i];auto &b=proposed[i];if(a.id!=b.id||a.name!=b.name||a.unit!=b.unit||a.device_class!=b.device_class||a.decimals!=b.decimals){schema=true;break;}}
+  if(!schema)for(size_t i=0;i<proposed.size();i++){auto &a=n.sensors[i];auto &b=proposed[i];if(a.id!=b.id||a.name!=b.name||a.unit!=b.unit||a.device_class!=b.device_class||a.decimals!=b.decimals||a.diagnostic!=b.diagnostic){schema=true;break;}}
   if(schema){close_node(0);n.sensors=std::move(proposed);n.name=snap.name;n.friendly=snap.friendly;
     char compact[13],pretty[18];const auto &b=h.mac;
     std::snprintf(compact,sizeof(compact),"%02x%02x%02x%02x%02x%02x",b[0],b[1],b[2],b[3],b[4],b[5]);
     std::snprintf(pretty,sizeof(pretty),"%02X:%02X:%02X:%02X:%02X:%02X",b[0],b[1],b[2],b[3],b[4],b[5]);n.mac=pretty;n.compact_mac=compact;
     ESP_LOGI(TAG,"Discovered %s MAC=%s %u entities",n.name.c_str(),n.mac.c_str(),unsigned(n.sensors.size()));}
   for(size_t i=0;i<snap.fields.size();i++)n.receive(i,snap.fields[i].value,now);
+  n.receive(snap.fields.size(),rssi,now);n.receive(snap.fields.size()+1,snr,now);
   rssi_=rssi;snr_=snr;ESP_LOGD(TAG,"Accepted snapshot %u RSSI %.1f SNR %.1f",unsigned(h.seq),rssi,snr);
 }
-void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.2.0: virtual TCP %u, dynamic sensor registry, mDNS %s",base_port_,mdns_discovery_?"enabled":"disabled");}
+void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.3.0: virtual TCP %u, dynamic sensor registry, mDNS %s",base_port_,mdns_discovery_?"enabled":"disabled");}
 void LoraApiGateway::close_node(unsigned node){for(auto &c:clients_)if(c->index==node)c->dead=true;}
 void LoraApiGateway::loop(){
   const auto now=millis();

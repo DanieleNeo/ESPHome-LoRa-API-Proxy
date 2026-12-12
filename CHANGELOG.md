@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 — Gateway radio profile controller
+
+- Added optional `lora_radio` gateway component, native SX126x backend, validated staged EU868 subset, NVS profile storage and automatic native Number/Button/TextSensor controls.
+- Save applies only local TX power; shared modulation changes deliberately remain pending until coordinated migration. No radio downlink is sent by this release.
+- Virtual devices now expose gateway-derived RSSI/SNR diagnostics with stable collision-safe IDs. Standalone gateway example replaces tracker-specific diagnostics with general node counts. Legacy YAML methods retained.
+- Node and wire protocol unchanged; one-node capacity retained. Target ESPHome 2026.11.2 / IDF 5.5.6.
+- Host regression and structural checks; actual ESPHome codegen/firmware and hardware persistence/control verification pending.
+
 ## 0.2.0 — Standalone YAML and virtual mDNS
 
 - Complete standalone proxy/tracker examples; Git supplies components only. Legacy packages optional.

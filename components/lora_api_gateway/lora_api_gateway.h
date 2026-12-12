@@ -17,7 +17,10 @@ class LoraApiGateway : public Component {
   void set_radio_key_byte(unsigned i,uint8_t v){if(i<radio_key_.size())radio_key_[i]=v;}
   void set_mdns_discovery(bool enabled){mdns_discovery_=enabled;}
   void set_base_port(uint16_t port){base_port_=port;}
+  // Legacy aliases for older YAML configurations.
   bool tracker_online() const{return nodes_[0].online;}
+  unsigned registered_nodes() const {unsigned n=0;for(const auto &node:nodes_)if(!node.name.empty())++n;return n;}
+  unsigned online_nodes() const {unsigned n=0;for(const auto &node:nodes_)if(node.online)++n;return n;}
   float rssi() const{return rssi_;}float snr() const{return snr_;}
   unsigned client_count() const{return clients_.size();}
   bool mdns_published() const{return mdns_registry_.published();}

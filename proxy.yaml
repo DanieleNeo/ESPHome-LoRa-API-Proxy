@@ -4,7 +4,7 @@ external_components:
       type: git
       url: !secret lora_proxy_repository
       ref: !secret lora_proxy_ref
-    components: [lora_api_gateway, lora_api_wire]
+    components: [lora_api_gateway, lora_api_wire, lora_radio]
     refresh: always
 
 esphome:
@@ -58,6 +58,10 @@ sx126x:
   on_packet:
     then:
       - lambda: id(virtual_gateway).receive_packet(x, rssi, snr);
+lora_radio:
+  id: radio_manager
+  radio_id: lora_radio
+  max_tx_power: 10
 lora_api_gateway:
   id: virtual_gateway
   port: 6054
@@ -66,31 +70,25 @@ lora_api_gateway:
   radio_key: !secret lora_radio_key
 binary_sensor:
   - platform: template
-    name: Tracker online
-    device_class: connectivity
-    lambda: return id(virtual_gateway).tracker_online();
-  - platform: template
     name: Virtual API mDNS published
     entity_category: diagnostic
     lambda: return id(virtual_gateway).mdns_published();
 sensor:
   - platform: template
-    name: Tracker RSSI
-    unit_of_measurement: dBm
-    device_class: signal_strength
-    accuracy_decimals: 1
+    name: Registered nodes
+    entity_category: diagnostic
+    accuracy_decimals: 0
     update_interval: 10s
-    lambda: |-
-      return id(virtual_gateway).tracker_online() ? id(virtual_gateway).rssi() : NAN;
+    lambda: return id(virtual_gateway).registered_nodes();
   - platform: template
-    name: Tracker SNR
-    unit_of_measurement: dB
-    accuracy_decimals: 1
+    name: Online nodes
+    entity_category: diagnostic
+    accuracy_decimals: 0
     update_interval: 10s
-    lambda: |-
-      return id(virtual_gateway).tracker_online() ? id(virtual_gateway).snr() : NAN;
+    lambda: return id(virtual_gateway).online_nodes();
   - platform: template
     name: Virtual API clients
+    entity_category: diagnostic
     accuracy_decimals: 0
     update_interval: 10s
     lambda: return id(virtual_gateway).client_count();

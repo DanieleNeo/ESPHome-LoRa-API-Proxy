@@ -6,7 +6,7 @@ ROOT=Path(__file__).resolve().parents[1]
 class Loader(yaml.SafeLoader): pass
 Loader.add_constructor('!secret',lambda loader,node: ('secret',loader.construct_scalar(node)))
 def load(p): return yaml.load(p.read_text(encoding='utf-8'),Loader=Loader)
-for name, selected in [('proxy',['lora_api_gateway','lora_api_wire']),('tracker',['lora_api_node','lora_api_wire'])]:
+for name, selected in [('proxy',['lora_api_gateway','lora_api_wire','lora_radio']),('tracker',['lora_api_node','lora_api_wire'])]:
     remote=load(ROOT/f'{name}.yaml');local=load(ROOT/f'{name}.local.yaml')
     assert 'packages' not in remote and 'packages' not in local
     rc=remote.pop('external_components')[0];lc=local.pop('external_components')[0]

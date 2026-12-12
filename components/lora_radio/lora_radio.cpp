@@ -1,0 +1,82 @@
+#include "lora_radio.h"
+#include "esphome/core/log.h"
+#include <nvs.h>
+#include <cstdio>
+#include <algorithm>
+namespace esphome::lora_radio_ctrl {
+static const char *const TAG="lora_radio";
+static constexpr char NS[]="lora_radio";
+bool NativeBackend::configure_power(int8_t power){
+  if(!radio_ || !radio_->is_ready()) return false;
+  // 2026.11 native driver applies setters only via configure() (chip reset).
+  radio_->set_pa_power(power);
+  radio_->configure();
+  return !radio_->is_failed();
+}
+void LoraRadio::setup(){
+  // Radio bootstrap in YAML is fixed to 868.3 MHz, SF7, BW125, CR4/5, preamble 8, 10 dBm.
+  desired_=active_;desired_.power=std::min<int>(10,cap_);
+  nvs_handle_t h; StoredProfile data{};
+  if(nvs_open(NS,NVS_READONLY,&h)==ESP_OK){
+    size_t size=data.size();
+    if(nvs_get_blob(h,"profile",data.data(),&size)==ESP_OK && size==data.size() && decode(data,cap_,desired_)) saved_=true;
+    nvs_close(h);
+  }
+  ready_=backend_.ready();
+  if(!ready_ || !apply_local(backend_,desired_,active_,cap_)){error_="Radio configuration failed";ESP_LOGE(TAG,"%s",error_.c_str());}
+  publish_controls();
+}
+void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.3.0: %s; %s",active_profile().c_str(),status().c_str());}
+void LoraRadio::stage(Profile p){if(!ready_)return;if(!p.valid(cap_)){error_="Invalid EU868 profile; change rejected";return;}desired_=p;saved_=false;error_.clear();}
+void LoraRadio::stage_frequency(float x){if(!std::isfinite(x)||x<868.09f||x>868.51f)return;auto p=desired_;p.frequency_khz=uint32_t(std::lround(x*1000));stage(p);}
+void LoraRadio::stage_bandwidth(float x){if(x!=125&&x!=250)return;auto p=desired_;p.bandwidth_khz=uint16_t(x);stage(p);}
+void LoraRadio::stage_sf(float x){if(!std::isfinite(x)||x<7||x>12||std::floor(x)!=x)return;auto p=desired_;p.sf=uint8_t(x);stage(p);}
+void LoraRadio::stage_cr(float x){if(!std::isfinite(x)||x<5||x>8||std::floor(x)!=x)return;auto p=desired_;p.cr=uint8_t(x);stage(p);}
+void LoraRadio::stage_preamble(float x){if(!std::isfinite(x)||x<8||x>32||std::floor(x)!=x)return;auto p=desired_;p.preamble=uint8_t(x);stage(p);}
+void LoraRadio::stage_power(float x){if(!std::isfinite(x)||x<-3||x>cap_||std::floor(x)!=x)return;auto p=desired_;p.power=int8_t(x);stage(p);}
+bool LoraRadio::persist(){
+  nvs_handle_t h;if(nvs_open(NS,NVS_READWRITE,&h)!=ESP_OK)return false;
+  auto b=encode(desired_);auto e=nvs_set_blob(h,"profile",b.data(),b.size());
+  if(e==ESP_OK)e=nvs_commit(h);
+  nvs_close(h);
+  return e==ESP_OK;
+}
+void LoraRadio::save_and_apply(){
+  if(!ready_||!backend_.ready()||!desired_.valid(cap_)){error_="Radio not ready or profile invalid";return;}
+  if(!apply_local(backend_,desired_,active_,cap_)){error_="Radio configuration failed";return;}
+  saved_=persist();error_=saved_?"":"NVS save failed; TX power applied but not persisted";
+  ESP_LOGI(TAG,"%s",status().c_str());
+}
+void LoraRadio::restore_defaults(){if(!ready_)return;Profile p;p.power=std::min<int>(10,cap_);stage(p);save_and_apply();}
+std::string LoraRadio::active_profile() const {
+  if(!backend_.ready())return "Radio not ready";
+  char b[96];std::snprintf(b,sizeof(b),"%lu kHz / SF%u / BW%u / CR4/%u / P%u / %d dBm",
+    (unsigned long)active_.frequency_khz,unsigned(active_.sf),unsigned(active_.bandwidth_khz),unsigned(active_.cr),unsigned(active_.preamble),int(active_.power));return b;
+}
+std::string LoraRadio::status() const {
+  if(!error_.empty())return error_;
+  if(!ready_)return "Initializing";
+  if(!saved_)return "Unsaved profile";
+  if(!desired_.same_link(active_))return "Saved; shared profile awaits coordinated migration";
+  return "Active profile saved";
+}
+void LoraRadio::publish_controls(){
+  const float values[]={desired_frequency(),desired_bandwidth(),desired_sf(),desired_cr(),desired_preamble(),desired_power()};
+  for(unsigned i=0;i<controls_.size();i++)if(controls_[i])controls_[i]->publish_state(values[i]);
+  if(status_sensor_)status_sensor_->publish_state(status());
+  if(active_sensor_)active_sensor_->publish_state(active_profile());
+}
+void LoraRadio::control(unsigned index,float value){
+  switch(index){
+    case 0:stage_frequency(value);break; case 1:stage_bandwidth(value);break;
+    case 2:stage_sf(value);break; case 3:stage_cr(value);break;
+    case 4:stage_preamble(value);break;case 5:stage_power(value);break;
+    default:return;
+  }
+  publish_controls();
+}
+void LoraRadio::press(unsigned index){
+  if(index==0)save_and_apply();else if(index==1)restore_defaults();else return;
+  publish_controls();
+}
+}

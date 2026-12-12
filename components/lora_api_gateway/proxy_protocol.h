@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include <utility>
+#include <set>
 
 namespace esphome::lora_api_gateway::protocol {
 using Bytes = std::vector<uint8_t>;
@@ -40,7 +41,7 @@ inline uint32_t entity_key(const std::string &id) {
 struct Entity {
   std::string id,name,unit,device_class;
   uint32_t key=0, last_rx=0, timeout_ms=900000;
-  unsigned decimals=0; bool received=false, dirty=false;
+  unsigned decimals=0; bool received=false, dirty=false, diagnostic=false;
   float value=std::numeric_limits<float>::quiet_NaN();
   bool valid() const { return received && std::isfinite(value); }
   void receive(float v,uint32_t now) {
@@ -51,6 +52,17 @@ struct Entity {
     if(received && uint32_t(now-last_rx)>=timeout_ms) {dirty=dirty||valid();received=false;}
   }
 };
+// Derived diagnostic entities are appended only on the gateway; not sent over LoRa.
+inline void append_link_diagnostics(std::vector<Entity> &out, std::set<uint32_t> &keys) {
+  auto add=[&](const std::string &base,const char *name,const char *unit,const char *cls){
+    Entity e;e.id=base;e.key=entity_key(e.id);unsigned suffix=1;
+    while(!e.key||!keys.insert(e.key).second){e.id=base+"_"+std::to_string(suffix++);e.key=entity_key(e.id);}
+    e.name=name;e.unit=unit;e.device_class=cls;e.decimals=1;e.timeout_ms=420000;e.diagnostic=true;
+    out.push_back(std::move(e));
+  };
+  add("proxy_link_rssi","LoRa RSSI uplink","dBm","signal_strength");
+  add("proxy_link_snr","LoRa SNR uplink","dB","");
+}
 struct Node {
   std::string name, friendly, mac, compact_mac;
   uint16_t port=0; bool online=false;
@@ -68,9 +80,9 @@ struct Node {
     }
   }
 };
-inline Message hello(const Node &n) { Bytes b;uint_field(b,1,1);uint_field(b,2,15);str_field(b,3,"LoRa API Proxy 0.2.0");str_field(b,4,n.name);return {2,std::move(b)}; }
-inline Message device_info(const Node &n) { Bytes b;str_field(b,2,n.name);str_field(b,3,n.mac);str_field(b,4,"2026.11.0");str_field(b,6,"LoRa remote node (proxy)");str_field(b,8,"loraproxy.virtual_node");str_field(b,9,"0.2.0");str_field(b,12,"LoRa API Proxy");str_field(b,13,n.friendly);return {10,std::move(b)}; }
-inline Message sensor_info(const Entity &e) { Bytes b;str_field(b,1,e.id);fixed_field(b,2,e.key);str_field(b,3,e.name);str_field(b,6,e.unit);uint_field(b,7,e.decimals);str_field(b,9,e.device_class);uint_field(b,10,1);return {16,std::move(b)}; }
+inline Message hello(const Node &n) { Bytes b;uint_field(b,1,1);uint_field(b,2,15);str_field(b,3,"LoRa API Proxy 0.3.0");str_field(b,4,n.name);return {2,std::move(b)}; }
+inline Message device_info(const Node &n) { Bytes b;str_field(b,2,n.name);str_field(b,3,n.mac);str_field(b,4,"2026.11.0");str_field(b,6,"LoRa remote node (proxy)");str_field(b,8,"loraproxy.virtual_node");str_field(b,9,"0.3.0");str_field(b,12,"LoRa API Proxy");str_field(b,13,n.friendly);return {10,std::move(b)}; }
+inline Message sensor_info(const Entity &e) { Bytes b;str_field(b,1,e.id);fixed_field(b,2,e.key);str_field(b,3,e.name);str_field(b,6,e.unit);uint_field(b,7,e.decimals);str_field(b,9,e.device_class);uint_field(b,10,1);if(e.diagnostic)uint_field(b,13,2);return {16,std::move(b)}; }
 inline Messages entities(const Node &n) {Messages m;for(const auto &e:n.sensors)m.push_back(sensor_info(e));m.push_back({19,{}});return m;}
 inline Message sensor_state(const Entity &e) {Bytes b;fixed_field(b,1,e.key);if(e.valid())float_field(b,2,e.value);else uint_field(b,3,1);return {25,std::move(b)};}
 inline Messages states(const Node &n) {Messages m;for(const auto &e:n.sensors)m.push_back(sensor_state(e));return m;}
