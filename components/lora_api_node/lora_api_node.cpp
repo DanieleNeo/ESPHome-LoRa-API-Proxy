@@ -1,40 +1,61 @@
 #include "lora_api_node.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#include "esphome/components/lora_api_wire/epoch.h"
 #include <esp_mac.h>
 #include <nvs.h>
 namespace esphome::lora_api_node {
 using namespace lora_api_wire;
 static const char *const TAG="lora_api_node";
 void LoraApiNode::setup(){
- if(!radio_||esp_read_mac(mac_.data(),ESP_MAC_WIFI_STA)!=ESP_OK){mark_failed();return;}
- // Reserve a new persistent boot epoch before sending any encrypted frame.
- nvs_handle_t handle; if(nvs_open("lora_api_node",NVS_READWRITE,&handle)!=ESP_OK){mark_failed();return;}
- uint32_t old=0;esp_err_t e=nvs_get_u32(handle,"epoch",&old);if(e==ESP_ERR_NVS_NOT_FOUND)e=ESP_OK;
- if(e==ESP_OK&&old!=UINT32_MAX){boot_=old+1;e=nvs_set_u32(handle,"epoch",boot_);if(e==ESP_OK)e=nvs_commit(handle);}else e=ESP_FAIL;
- nvs_close(handle);if(e!=ESP_OK){ESP_LOGE(TAG,"Cannot reserve nonce epoch");mark_failed();return;}
- next_snapshot_=millis()+15000;ESP_LOGI(TAG,"Radio node ready, epoch %u",unsigned(boot_));
+ if(!radio_||!radio_->is_ready()||esp_read_mac(mac_.data(),ESP_MAC_WIFI_STA)!=ESP_OK||!reserve_epoch("lora_api_node",boot_)||!control_key(key_,mac_,false,up_key_)){ESP_LOGE(TAG,"Cannot initialize radio identity/epoch/key");mark_failed();return;}
+ nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READONLY,&h)==ESP_OK){uint32_t val=0;if(nvs_get_u32(h,"settings",&val)==ESP_OK){int32_t p=int32_t(val&255)-3;uint32_t t=val>>8;if(valid_operation(Operation::Power,p)&&t>=MIN_INTERVAL&&t<=MAX_INTERVAL){power_=int8_t(p);interval_=t;}}nvs_close(h);}
+ radio_->set_rx_start(true);radio_->set_pa_power(power_);radio_->configure();
+ if(radio_->is_failed()){mark_failed();return;}
+ next_snapshot_=millis()+15000;ESP_LOGI(TAG,"Radio node 0.4.0 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
 }
+bool LoraApiNode::save_settings(int8_t power,uint32_t interval){nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READWRITE,&h)!=ESP_OK)return false;auto e=nvs_set_u32(h,"settings",(interval<<8)|uint32_t(int(power)+3));if(e==ESP_OK)e=nvs_commit(h);nvs_close(h);return e==ESP_OK;}
 void LoraApiNode::observe_nmea(const std::vector<uint8_t>& bytes){int fix=rmc_fix(bytes);if(fix<0)return;rmc_seen_=true;fix_valid_=fix==1;last_rmc_=millis();}
+void LoraApiNode::receive_packet(const std::vector<uint8_t>&packet,float rssi,float snr){
+ if(is_failed()||sending_)return;
+ Header h;Key k;Bytes b;Control c;
+ if(!parse_header(packet,h)||h.version!=CONTROL_VERSION||h.count!=1||!control_key(key_,h.mac,true,k)||!unseal(k,packet,h,b)||!decode_control(b,c))return;
+ auto decision=response_guard_.check(h,c,mac_,boot_,seq_);
+ if(decision==ResponseGuard::Decision::Reject)return;
+ if(decision==ResponseGuard::Decision::Duplicate){if(!receipt_packet_.empty()){receipt_pending_=true;receipt_due_=millis()+250;}return;}
+ waiting_=false;force_full_=false;uint8_t status=0;uint32_t now=millis();
+ // A response always acknowledges this snapshot. Execute at most one command for this message.
+ if(c.op==Operation::Power){int8_t p=int8_t(c.value);if(p!=power_&&!save_settings(p,interval_))status=1;else if(p!=power_){radio_->set_pa_power(p);radio_->configure();if(radio_->is_failed()){status=1;save_settings(power_,interval_);}else power_=p;}}
+ else if(c.op==Operation::Interval){uint32_t t=uint32_t(c.value);if(t!=interval_&&!save_settings(power_,t))status=1;else{interval_=t;next_snapshot_=now+interval_*1000u;}}
+ else if(c.op==Operation::Snapshot){next_snapshot_=now+10000;}
+ if(control_seq_==UINT32_MAX){mark_failed();return;}
+ Receipt r;r.target=h.mac;r.epoch=h.boot;r.sequence=h.seq;r.status=status;r.power=power_;r.interval=interval_;r.rssi=rssi;r.snr=snr;
+ Header reply{mac_,boot_,++control_seq_,0,1,CONTROL_VERSION};auto raw=encode_receipt(r);receipt_packet_.clear();
+ if(seal(up_key_,reply,raw.data(),raw.size(),receipt_packet_)){receipt_due_=millis()+250;receipt_pending_=true;}
+ ESP_LOGD(TAG,"Snapshot %u ACK, command %u result %u",unsigned(seq_),unsigned(c.op),unsigned(status));
+}
 void LoraApiNode::loop(){
- if(is_failed())return;uint32_t now=millis();
- if(!sending_&&int32_t(now-next_snapshot_)>=0){
-  next_snapshot_=now+180000; if(seq_==UINT32_MAX){mark_failed();return;}++seq_;
+ if(is_failed())return;
+ uint32_t now=millis();
+ if(receipt_pending_&&int32_t(now-receipt_due_)>=0){receipt_pending_=false;if(budget_.reserve(now,receipt_packet_.size())){auto result=radio_->transmit_packet(receipt_packet_.data(),receipt_packet_.size());ESP_LOGD(TAG,"Receipt radio result %d",int(result));}else ESP_LOGW(TAG,"Receipt duty budget exhausted");return;}
+ if(waiting_&&int32_t(now-ack_deadline_)>=0){waiting_=false;if(retry_<2){++retry_;part_=0;sending_=true;next_part_=now;ESP_LOGW(TAG,"Snapshot %u ACK timeout; retry %u",unsigned(seq_),retry_);}else {ESP_LOGW(TAG,"Snapshot %u unacknowledged; next transmission includes descriptor",unsigned(seq_));force_full_=true;next_snapshot_=now+15000;}}
+ if(!sending_&&!waiting_&&!receipt_pending_&&int32_t(now-next_snapshot_)>=0){
+  next_snapshot_=now+interval_*1000u;if(seq_==UINT32_MAX){mark_failed();return;}++seq_;retry_=0;receipt_packet_.clear();
   for(size_t i=0;i<sources_.size();i++){
    auto &f=snapshot_.fields[i];f.value=sources_[i]->has_state()?sources_[i]->state:NAN;
    bool position=f.id=="latitude"||f.id=="longitude"||f.id=="altitude"||f.id=="speed"||f.id=="course";
    bool gps_live=rmc_seen_&&uint32_t(now-last_rmc_)<5000;
    if((position&&(!gps_live||!fix_valid_))||((f.id=="satellites"||f.id=="hdop")&&!gps_live))f.value=NAN;
   }
-  if(!encode(snapshot_,payload_)){ESP_LOGE(TAG,"Snapshot too large or invalid");return;}
+  if(!(force_full_||seq_%10==1?encode_modern(snapshot_,payload_):encode_values(snapshot_,payload_))){ESP_LOGE(TAG,"Snapshot too large or invalid");return;}
   part_=0;count_=(payload_.size()+CHUNK-1)/CHUNK;sending_=true;next_part_=now;
  }
  if(!sending_||int32_t(now-next_part_)<0)return;
  size_t off=part_*CHUNK,len=std::min(CHUNK,payload_.size()-off);Header h{mac_,boot_,seq_,uint8_t(part_),uint8_t(count_)};Bytes packet;
- if(seal(key_,h,payload_.data()+off,len,packet)){
-  auto result=radio_->transmit_packet(packet.data(),packet.size());ESP_LOGD(TAG,"Snapshot %u part %u/%u radio result %d",unsigned(seq_),unsigned(part_+1),unsigned(count_),int(result));
- }else ESP_LOGE(TAG,"Encryption failed");
- ++part_;if(part_>=count_)sending_=false;else next_part_=millis()+2000;
+ if(!seal(key_,h,payload_.data()+off,len,packet)){ESP_LOGE(TAG,"Encryption failed");sending_=false;return;}
+ if(!budget_.reserve(now,packet.size())){ESP_LOGW(TAG,"Snapshot duty budget exhausted");sending_=false;return;}
+ auto result=radio_->transmit_packet(packet.data(),packet.size());ESP_LOGD(TAG,"Snapshot %u part %u/%u radio result %d",unsigned(seq_),unsigned(part_+1),unsigned(count_),int(result));
+ ++part_;if(part_>=count_){sending_=false;waiting_=true;ack_deadline_=millis()+8500;}else next_part_=millis()+2000;
 }
-void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node: %s (%u numeric sensors), snapshot every 180s",snapshot_.name.c_str(),unsigned(sources_.size()));}
+void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.4.0: %s (%u numeric sensors), snapshot every %us, acknowledged",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_));}
 }

@@ -3,6 +3,8 @@
 #include "esphome/components/noise/noise_handshake.h"
 #include "esphome/components/lora_api_wire/crypto.h"
 #include "proxy_protocol.h"
+#include "esphome/components/lora_api_wire/control.h"
+#include "esphome/components/sx126x/sx126x.h"
 #include "mdns_registry.h"
 #include <array>
 #include <memory>
@@ -13,6 +15,8 @@ class LoraApiGateway : public Component {
  public:
   LoraApiGateway();
   ~LoraApiGateway();
+  void set_radio(sx126x::SX126x *r){radio_=r;}
+  void queue_command(const protocol::Message &m);
   void set_key_byte(unsigned i,uint8_t v){if(i<key_.size())key_[i]=v;}
   void set_radio_key_byte(unsigned i,uint8_t v){if(i<radio_key_.size())radio_key_[i]=v;}
   void set_mdns_discovery(bool enabled){mdns_discovery_=enabled;}
@@ -29,6 +33,22 @@ class LoraApiGateway : public Component {
   float get_setup_priority() const override{return setup_priority::AFTER_WIFI;}
  protected:
   void close_node(unsigned node);
+  void prepare_response(const lora_api_wire::Header &h,uint32_t now);
+  void receive_receipt(const lora_api_wire::Bytes &packet,uint32_t now);
+  void pump_response(uint32_t now);
+  sx126x::SX126x *radio_=nullptr;
+  lora_api_wire::Mac gateway_mac_{};
+  lora_api_wire::Key down_key_{};
+  lora_api_wire::Snapshot descriptor_;
+  lora_api_wire::Header snapshot_header_{},response_header_{};
+  lora_api_wire::Bytes response_packet_;
+  lora_api_wire::AirtimeBudget budget_;
+  lora_api_wire::Operation queued_=lora_api_wire::Operation::None,inflight_=lora_api_wire::Operation::None;
+  int32_t queued_value_=0;
+  uint32_t gateway_epoch_=0,control_seq_=0,response_due_=0,queued_at_=0;
+  unsigned attempts_=0;
+  bool control_ready_=false,response_pending_=false,response_confirmed_=false;
+
   void update_mdns(uint32_t now);
   MdnsRegistry mdns_registry_;
   uint32_t mdns_last_check_=0;

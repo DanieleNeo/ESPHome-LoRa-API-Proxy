@@ -1,6 +1,8 @@
 PASS: GNSS fix guard, codec, malformed/truncated data, duplicate IDs, header/nonce, reassembly, replay in RAM, timeout, API dispatch and framing
 PASS: mDNS record validation, publish, no duplicate, add/remove failure retry, DHCP/name change, service loss, offline/recovery (fake backend)
 PASS: profile bounds, encoding, local-only apply, failed backend, diagnostic IDs and availability
+PASS: control/receipt codec, bounds, duplicate/replay guard, descriptor recovery, compact states, airtime budget, native Number/Button/Text messages
 PASS: proxy standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: tracker standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: no required packages; legacy package files still available
+PASS: Python source syntax

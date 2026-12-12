@@ -53,7 +53,7 @@ struct Entity {
   }
 };
 // Derived diagnostic entities are appended only on the gateway; not sent over LoRa.
-inline void append_link_diagnostics(std::vector<Entity> &out, std::set<uint32_t> &keys) {
+inline void append_link_diagnostics(std::vector<Entity> &out, std::set<uint32_t> &keys,bool downlink=false) {
   auto add=[&](const std::string &base,const char *name,const char *unit,const char *cls){
     Entity e;e.id=base;e.key=entity_key(e.id);unsigned suffix=1;
     while(!e.key||!keys.insert(e.key).second){e.id=base+"_"+std::to_string(suffix++);e.key=entity_key(e.id);}
@@ -62,11 +62,16 @@ inline void append_link_diagnostics(std::vector<Entity> &out, std::set<uint32_t>
   };
   add("proxy_link_rssi","LoRa RSSI uplink","dBm","signal_strength");
   add("proxy_link_snr","LoRa SNR uplink","dB","");
+  if(downlink){add("proxy_down_rssi","LoRa RSSI downlink","dBm","signal_strength");add("proxy_down_snr","LoRa SNR downlink","dB","");}
 }
 struct Node {
   std::string name, friendly, mac, compact_mac;
   uint16_t port=0; bool online=false;
   std::vector<Entity> sensors;
+  bool bidirectional=false;
+  Entity power, interval;
+  std::string command_status="Idle";bool command_dirty=false;
+  void status(const std::string &v){if(command_status!=v){command_status=v;command_dirty=true;}}
   uint32_t timeout_ms=900000,last_rx=0; bool received=false;
   void receive(size_t i,float value,uint32_t now) {
     if(i>=sensors.size())return;
@@ -80,12 +85,30 @@ struct Node {
     }
   }
 };
-inline Message hello(const Node &n) { Bytes b;uint_field(b,1,1);uint_field(b,2,15);str_field(b,3,"LoRa API Proxy 0.3.0");str_field(b,4,n.name);return {2,std::move(b)}; }
-inline Message device_info(const Node &n) { Bytes b;str_field(b,2,n.name);str_field(b,3,n.mac);str_field(b,4,"2026.11.0");str_field(b,6,"LoRa remote node (proxy)");str_field(b,8,"loraproxy.virtual_node");str_field(b,9,"0.3.0");str_field(b,12,"LoRa API Proxy");str_field(b,13,n.friendly);return {10,std::move(b)}; }
+inline Message hello(const Node &n) { Bytes b;uint_field(b,1,1);uint_field(b,2,15);str_field(b,3,"LoRa API Proxy 0.4.0");str_field(b,4,n.name);return {2,std::move(b)}; }
+inline Message device_info(const Node &n) { Bytes b;str_field(b,2,n.name);str_field(b,3,n.mac);str_field(b,4,"2026.11.0");str_field(b,6,"LoRa remote node (proxy)");str_field(b,8,"loraproxy.virtual_node");str_field(b,9,"0.4.0");str_field(b,12,"LoRa API Proxy");str_field(b,13,n.friendly);return {10,std::move(b)}; }
 inline Message sensor_info(const Entity &e) { Bytes b;str_field(b,1,e.id);fixed_field(b,2,e.key);str_field(b,3,e.name);str_field(b,6,e.unit);uint_field(b,7,e.decimals);str_field(b,9,e.device_class);uint_field(b,10,1);if(e.diagnostic)uint_field(b,13,2);return {16,std::move(b)}; }
-inline Messages entities(const Node &n) {Messages m;for(const auto &e:n.sensors)m.push_back(sensor_info(e));m.push_back({19,{}});return m;}
+inline void init_controls(Node &n){n.power.id="proxy_tx_power";n.power.name="LoRa TX power";n.power.key=entity_key(n.power.id);n.power.unit="dBm";n.interval.id="proxy_tx_interval";n.interval.name="LoRa transmission interval";n.interval.key=entity_key(n.interval.id);n.interval.unit="s";}
+inline Message number_info(const Entity &e,float lo,float hi,float step){Bytes b;str_field(b,1,e.id);fixed_field(b,2,e.key);str_field(b,3,e.name);float_field(b,6,lo);float_field(b,7,hi);float_field(b,8,step);uint_field(b,10,1);str_field(b,11,e.unit);return {49,std::move(b)};}
+inline Message button_info(){Bytes b;str_field(b,1,"proxy_request_snapshot");fixed_field(b,2,entity_key("proxy_request_snapshot"));str_field(b,3,"LoRa request snapshot");uint_field(b,7,1);return {61,std::move(b)};}
+inline Message command_info(){Bytes b;str_field(b,1,"proxy_command_status");fixed_field(b,2,entity_key("proxy_command_status"));str_field(b,3,"LoRa command status");uint_field(b,7,2);return {18,std::move(b)};}
+inline Message command_state(const Node &n){Bytes b;fixed_field(b,1,entity_key("proxy_command_status"));str_field(b,2,n.command_status);return {27,std::move(b)};}
+inline Message number_state(const Entity &e){Bytes b;fixed_field(b,1,e.key);if(e.valid())float_field(b,2,e.value);else uint_field(b,3,1);return {50,std::move(b)};}
+// Command fields: fixed32 key and float value; proto3 omits zero values.
+inline bool parse_command(const Message &m,uint32_t &key,float &value){
+ if(m.type!=51&&m.type!=62)return false;
+ size_t pos=0;bool got=false,got_value=false;value=0;key=0;
+ while(pos<m.data.size()){
+  uint64_t tag;if(!read_varint(m.data,pos,tag))return false;
+  if(tag==13||(tag==21&&m.type==51)){if(m.data.size()-pos<4)return false;uint32_t x=0;for(unsigned i=0;i<4;i++)x|=uint32_t(m.data[pos++])<<(8*i);if(tag==13){if(got)return false;key=x;got=true;}else{if(got_value)return false;std::memcpy(&value,&x,4);got_value=true;}}
+  else if(tag==(m.type==51?24u:16u)){uint64_t dev;if(!read_varint(m.data,pos,dev)||dev!=0)return false;}
+  else return false;
+ }
+ return got&&std::isfinite(value);
+}
+inline Messages entities(const Node &n) {Messages m;for(const auto &e:n.sensors)m.push_back(sensor_info(e));if(n.bidirectional){m.push_back(number_info(n.power,-3,10,1));m.push_back(number_info(n.interval,60,600,1));m.push_back(button_info());m.push_back(command_info());}m.push_back({19,{}});return m;}
 inline Message sensor_state(const Entity &e) {Bytes b;fixed_field(b,1,e.key);if(e.valid())float_field(b,2,e.value);else uint_field(b,3,1);return {25,std::move(b)};}
-inline Messages states(const Node &n) {Messages m;for(const auto &e:n.sensors)m.push_back(sensor_state(e));return m;}
+inline Messages states(const Node &n) {Messages m;for(const auto &e:n.sensors)m.push_back(sensor_state(e));if(n.bidirectional){m.push_back(number_state(n.power));m.push_back(number_state(n.interval));m.push_back(command_state(n));}return m;}
 struct SessionState {bool greeted=false, subscribed=false, closing=false;};
 struct Result {Messages replies;bool valid=true;};
 inline Result dispatch(Node &n,SessionState &s,const Message &msg) {

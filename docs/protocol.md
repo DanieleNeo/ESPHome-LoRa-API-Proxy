@@ -11,3 +11,7 @@ Length-prefixed strings (one-byte UTF-8 byte length): hostname (1..31), friendly
 ## Native API proxy
 
 TCP 6054, separate Noise PSK, responder handshake NNpsk0 using ESPHome noise library; binary protobuf framing. Supported messages: Hello (1/2), DeviceInfo (9/10), ListEntities (11 -> 16...19), SubscribeStates (20 -> 25), Ping (7/8), Disconnect (5/6). Unsupported features are not advertised. No control commands, remote logs, OTA or service calls. Up to four virtual TCP client sessions. The physical gateway API is normal ESPHome on TCP 6053. Device offline closes only virtual sessions. Registry schema changes close virtual sessions for re-enumeration.
+
+## 0.4.0 extension
+
+See [bidirectional.md](bidirectional.md) for v2 control frames, compact telemetry, receipt and upgrade behavior. The v1 description above is retained for legacy compatibility.

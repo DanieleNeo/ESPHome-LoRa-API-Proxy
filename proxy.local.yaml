@@ -34,7 +34,7 @@ spi:
   mosi_pin: GPIO10
   miso_pin: GPIO11
 sx126x:
-  id: lora_radio
+  id: sx1262_hw
   hw_version: sx1262
   cs_pin: GPIO8
   rst_pin: GPIO12
@@ -58,10 +58,11 @@ sx126x:
       - lambda: id(virtual_gateway).receive_packet(x, rssi, snr);
 lora_radio:
   id: radio_manager
-  radio_id: lora_radio
+  radio_id: sx1262_hw
   max_tx_power: 10
 lora_api_gateway:
   id: virtual_gateway
+  radio_id: sx1262_hw
   port: 6054
   mdns_discovery: true
   encryption_key: !secret tracker_api_key
@@ -77,16 +78,22 @@ sensor:
     entity_category: diagnostic
     accuracy_decimals: 0
     update_interval: 10s
+    filters:
+      - delta: 1
     lambda: return id(virtual_gateway).registered_nodes();
   - platform: template
     name: Online nodes
     entity_category: diagnostic
     accuracy_decimals: 0
     update_interval: 10s
+    filters:
+      - delta: 1
     lambda: return id(virtual_gateway).online_nodes();
   - platform: template
     name: Virtual API clients
     entity_category: diagnostic
     accuracy_decimals: 0
     update_interval: 10s
+    filters:
+      - delta: 1
     lambda: return id(virtual_gateway).client_count();

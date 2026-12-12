@@ -46,7 +46,7 @@ class EspMdnsBackend {
       {"version", "2026.11.0"}, {"platform", "ESP32"},
       {"board", "loraproxy.virtual_node"},
       {"api_encryption", "Noise_NNpsk0_25519_ChaChaPoly_SHA256"},
-      {"project_name", "loraproxy.virtual_node"}, {"project_version", "0.3.0"}
+      {"project_name", "loraproxy.virtual_node"}, {"project_version", "0.4.0"}
     };
     err = mdns_service_add_for_host(r.name.c_str(), "_esphomelib", "_tcp",
                                     r.name.c_str(), r.port, txt, sizeof(txt)/sizeof(txt[0]));

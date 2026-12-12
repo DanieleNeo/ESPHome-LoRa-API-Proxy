@@ -4,6 +4,7 @@
 #include "esphome/components/sx126x/sx126x.h"
 #include "esphome/components/lora_api_wire/crypto.h"
 #include "nmea_fix.h"
+#include "esphome/components/lora_api_wire/control.h"
 namespace esphome::lora_api_node {
 class LoraApiNode : public Component {
  public:
@@ -11,10 +12,20 @@ class LoraApiNode : public Component {
   void set_identity(const std::string &n,const std::string &f){snapshot_.name=n;snapshot_.friendly=f;}
   void set_key_byte(unsigned i,uint8_t v){if(i<key_.size())key_[i]=v;}
   void add_sensor(sensor::Sensor *s,const std::string &id,const std::string &name,const std::string &unit,const std::string &cls,unsigned decimals){sources_.push_back(s);snapshot_.fields.push_back({id,name,unit,cls,uint8_t(decimals),NAN});}
+  void receive_packet(const std::vector<uint8_t>&packet,float rssi,float snr);
   void observe_nmea(const std::vector<uint8_t>& bytes);
   float get_setup_priority() const override{return setup_priority::LATE;}
   void setup() override;void loop() override;void dump_config() override;
  protected:
+  bool save_settings(int8_t power,uint32_t interval);
+  lora_api_wire::ResponseGuard response_guard_;
+  lora_api_wire::AirtimeBudget budget_;
+  lora_api_wire::Key up_key_{};
+  lora_api_wire::Bytes receipt_packet_;
+  uint32_t control_seq_=0,interval_=180,ack_deadline_=0,receipt_due_=0;
+  int8_t power_=10;
+  unsigned retry_=0;
+  bool waiting_=false,receipt_pending_=false,force_full_=true;
   sx126x::SX126x *radio_=nullptr;lora_api_wire::Key key_{};lora_api_wire::Snapshot snapshot_;lora_api_wire::Mac mac_{};std::vector<sensor::Sensor*> sources_;lora_api_wire::Bytes payload_;uint32_t boot_=0,seq_=0,next_snapshot_=0,next_part_=0;size_t part_=0,count_=0;bool sending_=false,fix_valid_=false,rmc_seen_=false;uint32_t last_rmc_=0;
 };
 }

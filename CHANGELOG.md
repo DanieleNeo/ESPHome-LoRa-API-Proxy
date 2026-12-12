@@ -1,4 +1,19 @@
+# 0.4.0 — Bidirectional network (hardware candidate)
+
+- Authenticated v2 ACK/command/receipt frames, directional sender-derived keys, gateway NVS epoch, bounded retry and duplicate handling.
+- Full descriptors followed by compact states, periodic full refresh and recovery on missing ACK.
+- Virtual Number controls for TX power and interval, snapshot Button, command status text and downlink RSSI/SNR; old tracker remains read-only on the new gateway.
+- Persist node power/interval, adapt availability timeout, rolling fixed-profile airtime budget and suppress repeated gateway counters.
+- Update both standalone and optional package YAMLs. Gateway first (OTA), tracker second (USB). No required file deletion.
+- ESPHome 2026.11.3 native radio TX is still synchronous. Hardware compilation, authentication, radio timing, persistence, real HA controls and reboot recovery await qualification; gateway replay state and airtime ledger are RAM only. Multi-node, scan/migration, async driver, selective fragment retries and OTA remain open.
+
 # Changelog
+
+## 0.3.1 — YAML ID collision fix
+
+- Rename the SX126x instance ID to `sx1262_hw` in standalone and legacy package configurations; update all references and documentation.
+- Add structural checks against integration-name ID collisions. No C++ or wire changes; gateway runtime banner remains 0.3.0.
+- ESPHome target validation and compilation pending.
 
 ## 0.3.0 — Gateway radio profile controller
 

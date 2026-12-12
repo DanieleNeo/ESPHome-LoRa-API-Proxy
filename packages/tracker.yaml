@@ -15,7 +15,7 @@ spi:
   mosi_pin: GPIO10
   miso_pin: GPIO11
 sx126x:
-  id: lora_radio
+  id: sx1262_hw
   hw_version: sx1262
   cs_pin: GPIO8
   rst_pin: GPIO12
@@ -30,10 +30,13 @@ sx126x:
   sync_value: [0x14, 0x24]
   crc_enable: true
   rf_switch: true
-  rx_start: false
+  rx_start: true
   pa_power: 10
   tcxo_voltage: 1_7V
   tcxo_delay: 5ms
+  on_packet:
+    then:
+      - lambda: id(radio_node).receive_packet(x, rssi, snr);
 switch:
   - platform: gpio
     id: gnss_power
@@ -97,7 +100,7 @@ sensor:
       - multiply: 4.8837
 lora_api_node:
   id: radio_node
-  radio_id: lora_radio
+  radio_id: sx1262_hw
   radio_key: ${lora_radio_key}
   node_name: loratracker866
   friendly_name: LoRa Tracker

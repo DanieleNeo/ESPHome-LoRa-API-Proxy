@@ -3,7 +3,7 @@ import argparse
 import asyncio
 import base64
 import getpass
-from aioesphomeapi import APIClient, SensorInfo, SensorState
+from aioesphomeapi import APIClient, SensorInfo, SensorState, NumberInfo, ButtonInfo, TextSensorInfo
 
 EXPECTED = {"latitude", "longitude", "altitude", "speed", "course", "satellites", "hdop", "battery_voltage"}
 
@@ -15,7 +15,11 @@ async def test(args, key):
         entities, services = await client.list_entities_services()
         assert info.name == args.name, info.name
         sensors = {e.object_id:e for e in entities if isinstance(e, SensorInfo)}
-        assert EXPECTED <= sensors.keys() and len(entities)==len(sensors) and not services, entities
+        assert EXPECTED <= sensors.keys() and not services, entities
+        if args.bidirectional:
+            assert {"proxy_tx_power", "proxy_tx_interval"} <= {e.object_id for e in entities if isinstance(e, NumberInfo)}
+            assert "proxy_request_snapshot" in {e.object_id for e in entities if isinstance(e, ButtonInfo)}
+            assert "proxy_command_status" in {e.object_id for e in entities if isinstance(e, TextSensorInfo)}
         print(f"PASS Noise / identity / registry: {info.name}, {info.mac_address}")
         events = asyncio.Queue()
         client.subscribe_states(events.put_nowait)
@@ -39,6 +43,7 @@ if __name__ == "__main__":
     p.add_argument("host")
     p.add_argument("--port",type=int,default=6054)
     p.add_argument("--name",default="loratracker866")
+    p.add_argument("--bidirectional",action="store_true",help="Check the 0.4 virtual controls")
     p.add_argument("--wait",type=float,default=30)
     args=p.parse_args()
     key=getpass.getpass("Virtual Noise PSK (base64): ")
