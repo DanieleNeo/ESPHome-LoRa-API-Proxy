@@ -336,7 +336,14 @@ int main(){
  // gateway receives uplinks. Both peers recover and the actual Select rolls back.
  assert(channel_gateway.request_channel(BOOTSTRAP_KHZ));step(channel_gateway,channel_reboot,gr2,nr2,12000,key);
  lora_radio_ctrl::LoraRadio manager;lora_radio_ctrl::ProfileChannel picker(&manager);
- manager.set_radio(&gr2);manager.set_gateway(&channel_gateway);manager.set_channel_select(&picker);manager.setup();assert(picker.published==4);
+ lora_radio_ctrl::ProfileMember member_picker(&manager);
+ manager.set_radio(&gr2);manager.set_gateway(&channel_gateway);manager.set_channel_select(&picker);
+ manager.set_member_select(&member_picker);manager.setup();assert(picker.published==4&&member_picker.published==0);
+ const auto member_identity=channel_gateway.member_identity(0);assert(!member_identity.empty());
+ manager.choose_member(1);assert(member_picker.published==1);
+ manager.press(4); // Online member must not be removed; selection returns to None.
+ assert(member_picker.published==0&&channel_gateway.member_identity(0)==member_identity);
+ std::cout<<"PASS: native Select overload compatibility, startup index zero and member selection reset\n";
  const auto rearm_before=nr2.configurations;
  // User selection alone starts a coordinated migration. Selecting another
  // option while busy must neither replace the target nor start a second one.

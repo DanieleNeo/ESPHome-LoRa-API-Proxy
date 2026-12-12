@@ -1,3 +1,10 @@
+# 0.5.1-rc3-fix1 — ESPHome Select compilation fix
+
+- Explicitly publish `size_t{0}` for the member selector during setup and after a removal request. ESPHome 2026.11.3 also provides string and pointer overloads; literal `0` is ambiguous.
+- Mirror the native overload set in the host stub and exercise both zero-index publication paths.
+- Gateway Radio Manager reports the FIX1 suffix. No changes to the node, wire protocol, NVS layout, YAML, or migration logic.
+- For installation from RC2, update both gateway and tracker as required by RC3. A tracker already running RC3 does not require recompilation for FIX1.
+
 # 0.5.1-rc3 — Unanimous channel migration and member administration
 
 - Freeze all durable members (one to eight) at transaction start; refuse offline/unassociated members, in-flight join candidates or busy command queues. PREPARE and COMMIT run on the old channel, VERIFY and FINALIZE on the candidate. A per-transaction token binds the phases; authenticated receipts correlate the exact addressed command. No retune before every READY. No durable new channel before every VERIFY.

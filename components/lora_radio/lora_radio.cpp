@@ -30,10 +30,11 @@ void LoraRadio::setup(){
   desired_.frequency_khz=active_.frequency_khz;desired_.bandwidth_khz=active_.bandwidth_khz;desired_.sf=active_.sf;desired_.cr=active_.cr;desired_.preamble=active_.preamble;
   if(!ready_ || !apply_local(backend_,desired_,active_,cap_)){error_="Radio configuration failed";ESP_LOGE(TAG,"%s",error_.c_str());}
   if(gateway_)candidate_channel_=gateway_->active_channel();
-  if(member_select_)member_select_->publish_state(0);
+  // ESPHome also accepts string and pointer states; explicitly select index zero.
+  if(member_select_)member_select_->publish_state(size_t{0});
   publish_controls();
 }
-void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.5.1-rc3: %s; %s",active_profile().c_str(),status().c_str());}
+void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.5.1-rc3-fix1: %s; %s",active_profile().c_str(),status().c_str());}
 void LoraRadio::stage(Profile p){if(!ready_)return;if(!p.valid(cap_)){error_="Invalid bootstrap profile or TX limit; change rejected";return;}desired_=p;saved_=false;error_.clear();}
 void LoraRadio::stage_frequency(float x){if(!std::isfinite(x)||x<868.09f||x>868.51f)return;auto p=desired_;p.frequency_khz=uint32_t(std::lround(x*1000));stage(p);}
 void LoraRadio::stage_bandwidth(float x){if(x!=125&&x!=250)return;auto p=desired_;p.bandwidth_khz=uint16_t(x);stage(p);}
@@ -136,7 +137,7 @@ void LoraRadio::press(unsigned index){
   else if(index==4){
     const bool match=gateway_&&selected_member_&&gateway_->member_identity(selected_member_-1)==selected_member_mac_;
     const bool ok=match&&gateway_->forget_node(selected_member_-1);
-    selected_member_=0;selected_member_mac_.clear();if(member_select_)member_select_->publish_state(0);
+    selected_member_=0;selected_member_mac_.clear();if(member_select_)member_select_->publish_state(size_t{0});
     if(member_action_sensor_)member_action_sensor_->publish_state(ok?"Offline member forgotten":"Removal rejected: select a registered offline member; radio must be idle");
   }
   else return;

@@ -1,4 +1,4 @@
-ESPHome LoRa API Proxy 0.5.1-rc3 — executed host qualification
+ESPHome LoRa API Proxy 0.5.1-rc3-fix1 — executed host qualification
 
 $ python tests/run_host_tests.py
 PASS: GNSS fix guard, codec, malformed/truncated data, duplicate IDs, header/nonce, reassembly, replay in RAM, timeout, API dispatch and framing
@@ -18,6 +18,7 @@ PASS: no required packages; legacy package files still available
 
 $ python tests/run_transport_sim.py
 PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel verification receipt recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration
+PASS: native Select overload compatibility, startup index zero and member selection reset
 PASS: automatic Select migration, no-op selection, busy guard, success and node rejection rollback
 PASS: new-channel downlink loss reproduced (VERIFY lost); RX re-arm, automatic recovery and selector rollback
 PASS: SCAN discovery on saved non-bootstrap channel without gateway windows; ping, migration, rollback to previous verified channel, restart and mode mismatch rejection
@@ -31,6 +32,7 @@ PASS: SCAN new peers on operating channel and gateway reboot after durable migra
 PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend legacy synchronous
 PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel verification receipt recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration
+PASS: native Select overload compatibility, startup index zero and member selection reset
 PASS: automatic Select migration, no-op selection, busy guard, success and node rejection rollback
 PASS: new-channel downlink loss reproduced (VERIFY lost); RX re-arm, automatic recovery and selector rollback
 PASS: SCAN discovery on saved non-bootstrap channel without gateway windows; ping, migration, rollback to previous verified channel, restart and mode mismatch rejection
@@ -44,5 +46,4 @@ PASS: SCAN new peers on operating channel and gateway reboot after durable migra
 PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend native async
 
-Python source syntax: PASS (ast.parse).
-Target ESPHome/ESP-IDF compilation, physical RF, real TCP/Noise and mDNS multi-node integration: NOT RUN.
+Target ESPHome/ESP-IDF compilation and physical RF integration: NOT RUN.

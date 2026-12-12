@@ -1,4 +1,6 @@
-# ESPHome LoRa API Proxy — 0.5.1-rc3
+# ESPHome LoRa API Proxy — 0.5.1-rc3-fix1
+
+FIX1 corrects the native Select overload ambiguity in the gateway Radio Manager. Node firmware and protocol remain at RC3.
 
 An experimental native ESPHome API proxy for radio-only devices. The first tested client is the Heltec Wireless Tracker. Home Assistant uses its standard ESPHome integration, without MQTT or custom HA code.
 
