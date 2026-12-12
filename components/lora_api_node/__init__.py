@@ -29,13 +29,16 @@ def network_id(v):
     if not 1<=len(v)<=31 or any(c not in 'abcdefghijklmnopqrstuvwxyz0123456789-' for c in v):
         raise cv.Invalid('Network ID must contain 1-31 lowercase letters, digits or hyphens')
     return v
-CONFIG_SCHEMA=cv.All(cv.Schema({cv.Optional('radio_discovery',default=True):cv.boolean,cv.Optional('network_id',default='home'):network_id,cv.Optional('radio_policy',default={}):cv.All(POLICY_SCHEMA,validate_policy),cv.GenerateID():cv.declare_id(Node),cv.Required('radio_id'):cv.use_id(sx126x.SX126x),cv.Required('radio_key'):cv.sensitive(radio_key),cv.Optional('node_name',default='loratracker866'):cv.string_strict,cv.Optional('friendly_name',default='LoRa Tracker'):cv.string_strict,cv.Required('sensors'):cv.ensure_list(cv.Schema({cv.Required('source_id'):cv.use_id(sensor.Sensor),cv.Required('object_id'):id_str,cv.Required('name'):cv.string_strict,cv.Optional('unit',default=''):cv.string_strict,cv.Optional('device_class',default=''):cv.string_strict,cv.Optional('accuracy_decimals',default=0):cv.int_range(min=0,max=7)}))}).extend(cv.COMPONENT_SCHEMA),cv.only_with_framework('esp-idf'),check)
+CONFIG_SCHEMA=cv.All(cv.Schema({cv.Optional('radio_discovery',default=True):cv.boolean,cv.Optional('discovery_mode',default='RENDEZVOUS'):cv.one_of('RENDEZVOUS','SCAN',upper=True),cv.Optional('network_id',default='home'):network_id,cv.Optional('radio_policy',default={}):cv.All(POLICY_SCHEMA,validate_policy),cv.GenerateID():cv.declare_id(Node),cv.Required('radio_id'):cv.use_id(sx126x.SX126x),cv.Required('radio_key'):cv.sensitive(radio_key),cv.Optional('node_name',default='loratracker866'):cv.string_strict,cv.Optional('friendly_name',default='LoRa Tracker'):cv.string_strict,cv.Required('sensors'):cv.ensure_list(cv.Schema({cv.Required('source_id'):cv.use_id(sensor.Sensor),cv.Required('object_id'):id_str,cv.Required('name'):cv.string_strict,cv.Optional('unit',default=''):cv.string_strict,cv.Optional('device_class',default=''):cv.string_strict,cv.Optional('accuracy_decimals',default=0):cv.int_range(min=0,max=7)}))}).extend(cv.COMPONENT_SCHEMA),cv.only_with_framework('esp-idf'),check)
 def final_validate(c):
+    if c['discovery_mode']=='SCAN' and (not c['radio_discovery'] or 'radio_id' not in c):
+        raise cv.Invalid('SCAN requires radio discovery and a radio_id')
     return validate_hardware(c,c['radio_policy']) if 'radio_id' in c else c
 FINAL_VALIDATE_SCHEMA=final_validate
 
 async def to_code(c):
     var=cg.new_Pvariable(c[CONF_ID]); await cg.register_component(var,c)
+    cg.add(var.set_scan_discovery(c['discovery_mode']=='SCAN'))
     cg.add(var.set_channel_mask(channel_mask(c['radio_policy'])))
     cg.add(var.set_discovery(c['radio_discovery'],c['network_id']))
     p=c['radio_policy']

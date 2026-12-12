@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as d:
     (wire.parent/"lora_api_gateway").symlink_to(root/"components"/"lora_api_gateway",target_is_directory=True)
     cxx=os.environ.get('CXX','g++')
     flags=[cxx,'-std=c++17','-Wall','-Wextra','-Werror','-O2','-I'+str(root/'tests/sim/stubs'),'-I'+str(tmp)]
-    sources=['tests/sim/transport.cpp','components/lora_api_gateway/lora_api_gateway.cpp','components/lora_api_node/lora_api_node.cpp']
+    sources=['tests/sim/transport.cpp','components/lora_api_gateway/lora_api_gateway.cpp','components/lora_api_node/lora_api_node.cpp','components/lora_radio/lora_radio.cpp']
     for backend in ('legacy','async'):
         extra=['-I'+str(root/'tests/sim/async_stubs')] if backend=='async' else []
         for rel in ('components/lora_radio/lora_radio.cpp','components/lora_api_gateway/mdns_registry.cpp'):

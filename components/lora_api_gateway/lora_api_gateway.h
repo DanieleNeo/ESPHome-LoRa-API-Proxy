@@ -20,6 +20,7 @@ class LoraApiGateway : public Component {
   LoraApiGateway();
   ~LoraApiGateway();
   void set_discovery(bool enabled,bool required,const std::string &network){discovery_enabled_=enabled;require_association_=required;network_=network;}
+  void set_scan_discovery(bool scan){scan_discovery_=scan;}
   bool radio_associated() const {return association_.valid&&nodes_[0].online&&snapshot_header_.version==lora_api_wire::ASSOCIATED_VERSION;}
   void set_channel_mask(uint16_t m){channel_mask_=m;}
   void set_radio(sx126x::SX126x *r){radio_=r;}
@@ -50,7 +51,7 @@ class LoraApiGateway : public Component {
  protected:
   enum class TxKind { None, Response, Command, JoinOffer };
   TxKind tx_kind_=TxKind::None;
-  uint32_t tx_seq_=0;
+  uint32_t tx_seq_=0, trial_tx_started_=0;
   lora_api_wire::SnapshotWatermark replay_;
   void finish_tx();
   bool pump_channel(uint32_t now);
@@ -61,7 +62,8 @@ class LoraApiGateway : public Component {
   bool channel_switch_ready_=false,channel_trial_=false,channel_recover_=false;
   std::string migration_status_="Bootstrap active";
   uint32_t preferred_channel_=lora_api_wire::BOOTSTRAP_KHZ, next_window_=0, window_end_=0;
-  bool discovery_window_=false, auto_apply_pending_=false;
+  bool discovery_window_=false, auto_apply_pending_=false, scan_discovery_=false;
+  uint32_t previous_channel_=lora_api_wire::BOOTSTRAP_KHZ;
   void receive_join(const lora_api_wire::Bytes &packet,uint32_t now);
   void pump_join(uint32_t now);
   bool discovery_enabled_=true,require_association_=false;

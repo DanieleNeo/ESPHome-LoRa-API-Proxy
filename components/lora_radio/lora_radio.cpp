@@ -32,7 +32,7 @@ void LoraRadio::setup(){
   if(gateway_)candidate_channel_=gateway_->preferred_channel();
   publish_controls();
 }
-void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.5.1-rc1: %s; %s",active_profile().c_str(),status().c_str());}
+void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.5.1-rc1-fix1: %s; %s",active_profile().c_str(),status().c_str());}
 void LoraRadio::stage(Profile p){if(!ready_)return;if(!p.valid(cap_)){error_="Invalid bootstrap profile or TX limit; change rejected";return;}desired_=p;saved_=false;error_.clear();}
 void LoraRadio::stage_frequency(float x){if(!std::isfinite(x)||x<868.09f||x>868.51f)return;auto p=desired_;p.frequency_khz=uint32_t(std::lround(x*1000));stage(p);}
 void LoraRadio::stage_bandwidth(float x){if(x!=125&&x!=250)return;auto p=desired_;p.bandwidth_khz=uint16_t(x);stage(p);}
@@ -92,13 +92,22 @@ void LoraRadio::loop(){
   auto now=millis();if(uint32_t(now-last_publish_)<250)return;last_publish_=now;
   auto migration=gateway_?gateway_->migration_status():"Gateway not linked";
   auto active=active_profile();
+  const bool migrating=gateway_&&gateway_->migrating();
+  // The selector is a proposal while editing, but must reflect the actual channel
+  // after a completed or aborted transaction, including automatic recovery.
+  const bool recovered=migration!=last_migration_&&migration.find("Recovered on ")==0;
+  if(gateway_&&!migrating&&(last_migrating_||recovered)){candidate_channel_=gateway_->active_channel();publish_controls();}
+  last_migrating_=migrating;
   if(migration!=last_migration_){last_migration_=migration;if(migration_sensor_)migration_sensor_->publish_state(migration);}
   if(active!=last_active_){last_active_=active;if(active_sensor_)active_sensor_->publish_state(active);}
 }
 void LoraRadio::press(unsigned index){
   if(index==0)save_and_apply();else if(index==1)restore_defaults();
-  else if(index==2){if(gateway_)gateway_->request_channel(candidate_channel_);}
-  else if(index==3){if(gateway_)gateway_->request_channel(lora_api_wire::BOOTSTRAP_KHZ);}
+  else if(index==2||index==3){if(gateway_){
+    gateway_->request_channel(index==2?candidate_channel_:lora_api_wire::BOOTSTRAP_KHZ);
+    last_migrating_=gateway_->migrating();
+    if(!last_migrating_)candidate_channel_=gateway_->active_channel();
+  }}
   else return;
   publish_controls();
 }

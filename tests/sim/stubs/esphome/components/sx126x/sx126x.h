@@ -14,7 +14,7 @@ class SX126x: public Component {public:
  void set_pa_power(int8_t p){power=p;}
  void set_frequency(uint32_t f){frequency=f;}
  uint32_t frequency=868300000;
- void configure(){}
+ unsigned configurations=0;void configure(){++configurations;}
  SX126xError transmit_packet(const uint8_t*,size_t);
 #if __has_include("esphome/components/sx126x/sx126x_radio.h")
  SX126xError start_transmit_async(SX126xTransmitListener*,const uint8_t*,size_t,uint32_t=4000);

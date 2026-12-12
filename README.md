@@ -1,10 +1,12 @@
-# ESPHome LoRa API Proxy — 0.5.1-rc1
+# ESPHome LoRa API Proxy — 0.5.1-rc1-fix1
 
 An experimental native ESPHome API proxy for radio-only devices. The first tested client is the Heltec Wireless Tracker. Home Assistant uses its standard ESPHome integration, without MQTT or custom HA code.
 
 ## Status / update
 
 0.5.1-rc1 introduces a native channel Select, actual coordinated frequency changes, trial verification, bootstrap recovery and persisted channel preference, with periodic discovery windows. See [channel migration and qualification](docs/channel-migration-051.md). The 0.5.0 association and restart recovery were hardware-validated in the preceding user tests. Upgrade gateway first (OTA), tracker second (USB), then test channel migration. Add `gateway_id: virtual_gateway` under `lora_radio` and use `delta: 0.5` for the three integer gateway counters, or use the updated examples. Keep all existing credentials, hardware pins and NVS. Host tests pass; target compilation and real RF qualification of this candidate remain pending. ESPHome 2026.11.x uses synchronous TX.
+
+FIX1 adds a corrected channel selector rollback, targeted migration diagnostics and an optional SCAN discovery mode without gateway rendezvous windows. Default configurations remain RENDEZVOUS. The hardware uplink succeeded on 869525 kHz but downlink verification failed; FIX1 is a diagnostic/recovery candidate, not a proven RF fix. See [discovery modes and migration safety](docs/discovery-modes-and-migration-safety.md). The multi-node registry and unanimous migration are now prerequisites for full PHY migration; this release remains single-node.
 
 Copy `proxy.yaml` and `tracker.yaml` from the repository (or adapt them); no required packages. `*.local.yaml` are local development variants. `packages/` are optional legacy examples. Use `external_components` with a pinned Git ref for stable deployments; `refresh: always` while testing. Existing installations must keep their actual IP/fallback AP configuration. `secrets.example.yaml` lists required values. Never commit actual secrets.
 

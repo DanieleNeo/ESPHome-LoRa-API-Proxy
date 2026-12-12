@@ -11,6 +11,11 @@ inline bool operating_channel(uint32_t f){for(auto c:OPERATING_CHANNELS)if(c==f)
 constexpr uint16_t ALL_CHANNELS=(1u<<OPERATING_CHANNELS.size())-1u;
 constexpr uint16_t BOOTSTRAP_ONLY=1u<<4;
 inline bool channel_allowed(uint32_t f,uint16_t mask){for(size_t i=0;i<OPERATING_CHANNELS.size();++i)if(OPERATING_CHANNELS[i]==f)return (mask&(1u<<i))!=0;return false;}
+inline uint32_t next_scan_channel(uint32_t f,uint16_t mask){
+ size_t start=0;for(size_t i=0;i<OPERATING_CHANNELS.size();++i)if(OPERATING_CHANNELS[i]==f){start=i;break;}
+ for(size_t n=1;n<=OPERATING_CHANNELS.size();++n){auto c=OPERATING_CHANNELS[(start+n)%OPERATING_CHANNELS.size()];if(channel_allowed(c,mask))return c;}
+ return 0;
+}
 constexpr uint32_t MIGRATION_TRIAL_MS=30000;
 inline bool deadline_reached(uint32_t now,uint32_t deadline){return int32_t(now-deadline)>=0;}
 }

@@ -64,7 +64,7 @@ class LoraRadio : public Component {
   uint32_t candidate_channel_=868300, last_publish_=0;
   Profile active_,desired_;
   int cap_=10,initial_power_=10;
-  bool ready_=false,saved_=false;
+  bool ready_=false,saved_=false,last_migrating_=false;
   std::array<number::Number*,6> controls_{};
   text_sensor::TextSensor *status_sensor_=nullptr,*active_sensor_=nullptr;
   std::string error_;

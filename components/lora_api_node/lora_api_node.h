@@ -12,6 +12,7 @@ namespace esphome::lora_api_node {
 class LoraApiNode : public Component {
  public:
   void set_discovery(bool enabled,const std::string &network){discovery_enabled_=enabled;network_=network;}
+  void set_scan_discovery(bool scan){scan_discovery_=scan;}
   void set_channel_mask(uint16_t m){channel_mask_=m;}
   void set_radio(sx126x::SX126x *r){radio_=r;}
   void set_policy(int cap,uint32_t duty,int initial,int hardware,int profile){max_power_=cap;budget_.limit_ms=duty;power_=initial;hardware_max_=hardware;profile_=profile;}
@@ -37,7 +38,7 @@ class LoraApiNode : public Component {
   void pump_discovery(uint32_t now);
   enum class JoinState { Search, WaitOffer, Confirm, Associated };
   JoinState join_state_=JoinState::Search;
-  bool discovery_enabled_=false,join_verified_=false;
+  bool discovery_enabled_=false,join_verified_=false,scan_discovery_=false,scan_advance_=false;
   std::string network_="home";
   lora_api_wire::Association association_;
   lora_api_wire::Header request_header_{};

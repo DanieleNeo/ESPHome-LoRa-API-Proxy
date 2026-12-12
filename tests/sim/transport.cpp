@@ -3,6 +3,7 @@
 // This does NOT validate the ESP-IDF or ESPHome SX126x driver or actual RF timing.
 #include "../../components/lora_api_gateway/lora_api_gateway.h"
 #include "../../components/lora_api_node/lora_api_node.h"
+#include "../../components/lora_radio/lora_radio.h"
 #include "nvs.h"
 #include "esp_mac.h"
 #include "esphome/core/hal.h"
@@ -25,7 +26,7 @@ static bool fail_nvs_writes=false;
 static unsigned settings_writes=0,handle_seq=0;
 static unsigned descriptor_count=0,command_tx=0,drop_receipts=0;
 static bool drop_all_receipts=false;
-static uint32_t drop_snapshot_frequency=0;
+static uint32_t drop_snapshot_frequency=0,drop_ack_frequency=0,expect_gateway_frequency=0;
 static Bytes last_command,first_full_snapshot,old_offer,old_confirm,old_request,associated_snapshot;
 static unsigned join_requests=0,join_offers=0,join_confirms=0,drop_join_confirm=0,drop_join_offer=0;
 struct Frame {sx126x::SX126x *source;Bytes packet;uint32_t due;uint32_t frequency;};
@@ -84,6 +85,7 @@ class Node : public lora_api_node::LoraApiNode {
 static void step(Gateway &g,Node &n,sx126x::SX126x &gr,sx126x::SX126x &nr,uint32_t duration,const Key &key){
  for(uint32_t end=clock_ms+duration;clock_ms<end;clock_ms+=10){
   g.loop();n.loop();
+  if(expect_gateway_frequency)assert(gr.frequency==expect_gateway_frequency);
   // Deliver only complete packets. The fake clock includes airtime, but does not model chip setup latency or actual interference.
   for(auto it=air.begin();it!=air.end();){if(it->due>clock_ms){++it;continue;}auto f=std::move(*it);it=air.erase(it);Header h;assert(parse_header(f.packet,h));
 #if LAP_NATIVE_ASYNC
@@ -97,7 +99,7 @@ static void step(Gateway &g,Node &n,sx126x::SX126x &gr,sx126x::SX126x &nr,uint32
    if(f.source==&gr){Key k;Bytes b;Control c;
     if(h.version==DISCOVERY_VERSION){++join_offers;if(old_offer.empty())old_offer=f.packet;if(drop_join_offer){--drop_join_offer;continue;}n.receive_packet(f.packet,-93,9);continue;}
     if(g.session().valid)k=g.session().down;else assert(control_key(key,h.mac,true,k));
-    assert(unseal(k,f.packet,h,b)&&decode_control(b,c));if(c.sequence==0){++command_tx;last_command=f.packet;}n.receive_packet(f.packet,-93,9);}
+    assert(unseal(k,f.packet,h,b)&&decode_control(b,c));if(c.sequence==0){++command_tx;last_command=f.packet;}else if(drop_ack_frequency==f.frequency)continue;n.receive_packet(f.packet,-93,9);}
    else if(f.source==&nr){
     if(h.version==DISCOVERY_VERSION){Key k;Bytes b;JoinMessage j;assert(discovery_key(key,h.mac,false,k));
      if(unseal(k,f.packet,h,b)&&decode_join(b,j)&&j.kind==JoinKind::Request){++join_requests;if(old_request.empty())old_request=f.packet;}
@@ -200,6 +202,41 @@ int main(){
  channel_reboot.force_snapshot();step(channel_gateway,channel_reboot,gr2,nr2,150000,key);
  assert(channel_gateway.radio_associated()&&channel_gateway.active_channel()==869525&&nr2.frequency==869525000&&!channel_gateway.migrating());
  std::cout<<"PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel telemetry recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration\n";
+ // Reproduce the field failure: all new-channel ACKs disappear while the
+ // gateway receives uplinks. Both peers recover and the actual Select rolls back.
+ assert(channel_gateway.request_channel(BOOTSTRAP_KHZ));step(channel_gateway,channel_reboot,gr2,nr2,12000,key);
+ lora_radio_ctrl::LoraRadio manager;lora_radio_ctrl::ProfileChannel picker(&manager);
+ manager.set_radio(&gr2);manager.set_gateway(&channel_gateway);manager.set_channel_select(&picker);manager.setup();assert(picker.published==4);
+ const auto rearm_before=nr2.configurations;
+ manager.choose_channel(9);assert(picker.published==9);drop_ack_frequency=869525000;manager.press(2);
+ step(channel_gateway,channel_reboot,gr2,nr2,95000,key);manager.loop();drop_ack_frequency=0;
+ assert(channel_gateway.radio_associated()&&channel_gateway.active_channel()==BOOTSTRAP_KHZ&&picker.published==4);
+ assert(nr2.configurations>=rearm_before+3); // retune, trial RX re-arm, recovery
+ std::cout<<"PASS: field failure reproduced (uplink OK, new-channel downlink ACK lost); RX re-arm, automatic recovery and selector rollback\n";
+ // SCAN mode never opens discovery windows. A cold client sweeps only the local
+ // allowlist, including a non-bootstrap channel selected before gateway reboot.
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;
+ nvs_values["lap_channel/preferred"]=869525;
+ sx126x::SX126x sgr,snr;Gateway scan_gw;Node scan_node;
+ scan_gw.set_scan_discovery(true);scan_gw.init(&sgr,key,1);scan_gw.set_discovery(true,true,"home");
+ scan_node.set_scan_discovery(true);scan_node.init(&snr,key,&sensor,true);
+ expect_gateway_frequency=869525000;step(scan_gw,scan_node,sgr,snr,100000,key);expect_gateway_frequency=0;
+ assert(scan_gw.radio_associated()&&scan_gw.state().immediate&&snr.frequency==869525000);
+ scan_gw.ping();step(scan_gw,scan_node,sgr,snr,2000,key);assert(scan_gw.state().command_status.find("Confirmed")==0);
+ assert(scan_gw.request_channel(868500));step(scan_gw,scan_node,sgr,snr,12000,key);
+ assert(scan_gw.active_channel()==868500&&scan_gw.preferred_channel()==868500&&snr.frequency==868500000);
+ drop_ack_frequency=868100000;assert(scan_gw.request_channel(868100));step(scan_gw,scan_node,sgr,snr,150000,key);drop_ack_frequency=0;
+ assert(scan_gw.active_channel()==868500&&scan_gw.radio_associated()&&snr.frequency==868500000);
+ // Reboot gateway on persisted operating frequency. Client recovers using scan.
+ sgr.frequency=868300000;Gateway scan_reboot;scan_reboot.set_scan_discovery(true);scan_reboot.init(&sgr,key,2);scan_reboot.set_discovery(true,true,"home");
+ scan_node.force_snapshot();expect_gateway_frequency=868500000;step(scan_reboot,scan_node,sgr,snr,120000,key);expect_gateway_frequency=0;
+ assert(scan_reboot.radio_associated()&&scan_reboot.active_channel()==868500);
+ // Mismatched mode must be rejected even when both share bootstrap frequency.
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;
+ sx126x::SX126x mgr,mnr;Gateway mismatch;Node rendezvous_node;
+ mismatch.set_scan_discovery(true);mismatch.init(&mgr,key,1);mismatch.set_discovery(true,true,"home");rendezvous_node.init(&mnr,key,&sensor,true);
+ step(mismatch,rendezvous_node,mgr,mnr,40000,key);assert(!mismatch.radio_associated());
+ std::cout<<"PASS: SCAN discovery on saved non-bootstrap channel without gateway windows; ping, migration, rollback to previous verified channel, restart and mode mismatch rejection\n";
  // Lost confirm forces a new discovery instead of silently falling back to v1.
  nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;
  sx126x::SX126x gr3,nr3;Gateway lost;Node recovering;lost.init(&gr3,key,1);lost.set_discovery(true,true,"home");
@@ -215,7 +252,9 @@ int main(){
  auto tampered=old_request;tampered.back()^=1;badkey.receive_packet(tampered,-90,10);step(badkey,stranger,gr5,nr5,40000,wrong_key);assert(!badkey.session().valid&&!badkey.state().online);
  JoinMessage j; j.network="home";auto encoded=encode_join(j);JoinMessage decoded;assert(decode_join(encoded,decoded));
  for(size_t i=0;i<encoded.size();++i){Bytes cut(encoded.begin(),encoded.begin()+i);assert(!decode_join(cut,decoded));}
- j.profile.sf=12;assert(!decode_join(encode_join(j),decoded));
+ j.scan=true;j.profile.frequency=869525000;assert(decode_join(encode_join(j),decoded)&&decoded.scan&&decoded.profile.frequency==869525000);
+ j.scan=false;assert(!decode_join(encode_join(j),decoded));
+ j.profile.frequency=868300000;j.profile.sf=12;assert(!decode_join(encode_join(j),decoded));
  std::cout<<"PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile\n";
  std::cout<<"PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection\n";
  std::cout<<"PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend "<<RadioTx::mode()<<"\n";
