@@ -16,7 +16,7 @@ void LoraApiNode::setup(){
  nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READONLY,&h)==ESP_OK){uint32_t val=0;if(nvs_get_u32(h,"settings",&val)==ESP_OK){int32_t p=int32_t(val&255)-3;uint32_t t=val>>8;if(valid_operation(Operation::Power,p)&&p<=max_power_&&t>=MIN_INTERVAL&&t<=MAX_INTERVAL){power_=int8_t(p);interval_=t;}}nvs_close(h);}
  radio_->set_rx_start(true);radio_->set_pa_power(power_);radio_->configure();
  if(radio_->is_failed()){mark_failed();return;}
- next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.5.2-alpha1 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
+ next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.5.2-alpha1-fix1 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
 }
 // Store interval and power together in one committed NVS value to avoid partially saved settings.
 bool LoraApiNode::save_settings(int8_t power,uint32_t interval){nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READWRITE,&h)!=ESP_OK)return false;auto e=nvs_set_u32(h,"settings",(interval<<8)|uint32_t(int(power)+3));if(e==ESP_OK)e=nvs_commit(h);nvs_close(h);return e==ESP_OK;}
@@ -266,5 +266,5 @@ void LoraApiNode::loop(){
  if(!budget_.reserve(now,packet.size(),!discovery_enabled_||join_verified_)){ESP_LOGW(TAG,"Snapshot deferred: telemetry airtime limit or NVS unavailable");sending_=false;force_full_=true;return;}
  if(tx_.start(radio_,packet)){tx_kind_=TxKind::Snapshot;finish_tx();}else next_part_=now+100;
 }
-void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.5.2-alpha1: %s (%u numeric sensors), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s",discovery_enabled_?"enabled":"legacy",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str());}
+void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.5.2-alpha1-fix1: %s (%u numeric sensors), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s",discovery_enabled_?"enabled":"legacy",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str());}
 }

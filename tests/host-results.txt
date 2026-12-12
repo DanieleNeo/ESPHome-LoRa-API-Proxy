@@ -1,4 +1,5 @@
-0.5.2-alpha1 host qualification (no ESPHome target build, no live RF or HA test)
+0.5.2-alpha1-fix1 host qualification (no ESPHome target build, no live RF or HA test)
+PASS: actual durable checkpoint expression, unsigned int and unsigned long, rounding and cap boundaries (host type model)
 PASS: GNSS fix guard, codec, malformed/truncated data, duplicate IDs, header/nonce, reassembly, replay in RAM, timeout, API dispatch and framing
 PASS: mDNS record validation, publish, no duplicate, add/remove failure retry, DHCP/name change, service loss, offline/recovery (fake backend)
 PASS: profile bounds, encoding, local-only apply, failed backend, diagnostic IDs and availability

@@ -53,7 +53,8 @@ class DurableAirtimeBudget : public AirtimeBudget {
     const uint32_t need=used+cost;
     // Account for every frame even during override; the rounded checkpoint
     // must not be clamped to the *normal* limit when override is active.
-    const uint32_t ceiling=std::min(3600000u,((need+999u)/1000u)*1000u);
+    // uint32_t can be unsigned long on Xtensa, unlike the unsigned int literal.
+    const uint32_t ceiling=std::min<uint32_t>(3600000u,((need+999u)/1000u)*1000u);
     if(need>durable_ || durable_>ceiling+2000u){if(!checkpoint(ceiling))return false;}
     return AirtimeBudget::reserve_with_limit(now,length,cap);
   }

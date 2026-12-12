@@ -1,5 +1,7 @@
 # 0.5.2-alpha1: airtime recovery, laboratory override and passive survey
 
+**Alpha1-FIX1:** explicit `std::min<uint32_t>` resolves the Xtensa compiler error at `durable_transport.h:56`. No behavior changes. Rebuild both endpoints. The portability regression is a host test, not an ESPHome target build.
+
 ## Field observation and compatibility
 
 RC6 field logs showed the tracker restoring 36,000 ms of airtime debt at cold boot and the gateway opening repeated RENDEZVOUS windows without receiving a request. The gateway had ~22.3 seconds of remaining budget. This is consistent with the tracker scheduler suppressing discovery TX. The gateway's persisted SF8 and node's bootstrap SF7 are intentional in RENDEZVOUS. The eventual field recovery after debt expiration has not yet been confirmed.

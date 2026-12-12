@@ -1,3 +1,8 @@
+# 0.5.2-alpha1-fix1 — Xtensa airtime checkpoint compilation fix
+
+- Specify the `uint32_t` template argument of `std::min` in `DurableAirtimeBudget::reserve`; on Xtensa the literal is `unsigned int` while the rounded expression is `unsigned long`. Preserve the existing rounding and cap.
+- Regression compiles the actual checkpoint expression with both unsigned integer representations. Host simulation and target builds are separate qualifications. Rebuild gateway and tracker; no protocol, RF policy, NVS or YAML changes.
+
 # 0.5.2-alpha1 — Airtime recovery and passive spectrum survey
 
 - Reserve 10% of the normal airtime ceiling for control, expose gateway and authenticated node airtime diagnostics and rate-limit discovery suppression warnings. Preserve durable accounting and conservative reboot aging.

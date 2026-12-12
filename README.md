@@ -1,4 +1,6 @@
-# ESPHome LoRa API Proxy — 0.5.2-alpha1
+# ESPHome LoRa API Proxy — 0.5.2-alpha1-fix1
+
+FIX1 corrects an Xtensa compilation error in the durable airtime checkpoint; no protocol, policy, NVS or YAML changes. Rebuild gateway and tracker. Run `python tests/test_airtime_portability.py` for the mixed unsigned-type regression.
 
 Alpha1 adds laboratory-only volatile airtime override, control reserve, remote airtime diagnostics and an independent receive-only spectrum probe with a Lovelace card. See [airtime and survey guide](docs/airtime-and-survey-052-alpha1.md). RC6 adds bounded authenticated gateway-restart hints, idle airtime checkpointing and gateway budget diagnostics. See [RC6 qualification](docs/network-manager-051-rc6.md). RC5 consolidated the network manager: all shared controls are staged until a single Apply, with a finite modulation catalog for SCAN mode. See [RC5 network manager, controls and qualification](docs/network-manager-051-rc5.md).
 

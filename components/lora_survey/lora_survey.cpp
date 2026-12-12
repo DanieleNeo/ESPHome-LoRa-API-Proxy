@@ -49,5 +49,5 @@ void LoraSurvey::loop(){
  for(unsigned i=0;i<chunks_.size();++i)if(chunks_[i])chunks_[i]->publish_state(encode_chunk(boot_,seq_,first_,step_,bins_,i));
  ESP_LOGD(TAG,"Sweep %u complete; %u bins",unsigned(seq_),unsigned(bins_.size()));bins_.clear();frequency_=first_;due_=millis()+pause_;
 }
-void LoraSurvey::dump_config(){ESP_LOGCONFIG(TAG,"Passive LoRa Survey 0.5.2-alpha1: %u-%u kHz, step %u kHz, %u samples per bin; TX disabled",unsigned(first_),unsigned(last_),unsigned(step_),samples_);}
+void LoraSurvey::dump_config(){ESP_LOGCONFIG(TAG,"Passive LoRa Survey 0.5.2-alpha1-fix1: %u-%u kHz, step %u kHz, %u samples per bin; TX disabled",unsigned(first_),unsigned(last_),unsigned(step_),samples_);}
 }
