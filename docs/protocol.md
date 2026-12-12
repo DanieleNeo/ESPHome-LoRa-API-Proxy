@@ -27,3 +27,7 @@ See [immediate-commands.md](immediate-commands.md) for scheduling, session bound
 ## 0.4.2 transport hardening
 
 No wire-format change from 0.4.1. See [transport consolidation](transport-042.md) for completion-based timing, durable airtime and snapshot watermark, and the recovery rules.
+
+## 0.5.0 discovery and association
+
+Header versions 3 (discovery) and 4 (session-bound telemetry) reuse the 18-byte header. Associated control frames keep version 2 but use independent session keys. See [radio-discovery-050.md](radio-discovery-050.md) for wire layout, key derivation, admission and recovery. The legacy v1/v2 path remains available only when allowed by gateway configuration.

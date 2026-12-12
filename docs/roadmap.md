@@ -5,8 +5,9 @@
 - 0.3.0: initial backend abstraction, runtime gateway local TX power and proposed radio profiles, NVS persistence, virtual-node RSSI/SNR diagnostics (target qualification pending). Shared modulation remains locked until coordinated migration.
 - 0.4.0: first bidirectional candidate: authenticated ACK/receipt, bounded retries, compact telemetry, confirmed remote power/interval/snapshot controls, downlink diagnostics and fixed-profile duty budget. First authenticated hardware exchange confirmed; synchronous driver retained.
 - 0.4.1: standalone commands for always-listening nodes, bounded queue/retry, ping/latency, explicit RF policies and configured capability advertisement. Host tests and simulated transport pass; target qualification pending.
-- 0.4.2: shared completion scheduler, optional new native async driver, persistent snapshot watermark and airtime ceiling, retry jitter. Host qualification only; hardware validation pending. Multi-node enrollment and full collision scheduling remain open.
-- 0.5.x: node join and discovery channel windows. A single transceiver cannot listen to operating and discovery profiles simultaneously.
+- 0.4.2: shared completion scheduler, optional new native async driver, persistent snapshot watermark and airtime ceiling, retry jitter. Host qualification passed; user reported all 0.4.2 hardware tests OK. Multi-node enrollment and full collision scheduling remain open.
+- 0.5.0: authenticated request/offer/confirm on the common bootstrap PHY, fresh session keys, automatic rediscovery, compatibility admission switch. Both simulated driver paths pass; on-air qualification pending.
+- Discovery channel windows / profile scanning: deferred to coordinated migration. A single transceiver cannot listen to operating and discovery profiles simultaneously.
 - 0.5.1: transactional profile changes, recovery, persisted profile state and enrollment; individually adjustable TX power.
 - 0.6.0: automatic discovery of non-internal ESPHome entities and selected actuator types, confirmed command results.
 - 0.7.0: multiple independently identified nodes, per-node credentials, airtime budget, adaptive power and more efficient metadata/state updates.

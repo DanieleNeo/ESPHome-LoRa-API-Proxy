@@ -1,3 +1,14 @@
+# 0.5.0 — Authenticated radio discovery (hardware candidate)
+
+- Client-initiated network discovery on the fixed 868.3 MHz bootstrap PHY. `network_id` selects a network; the existing shared radio key authenticates it.
+- Three-message request/offer/confirm handshake, with durable boot epochs and fresh sequence challenges. The first descriptor ACK confirms the association to the node.
+- New discovery v3 and associated telemetry v4; session-specific data and directional control keys. Old commands and data cannot authenticate after a new association.
+- Automatic rediscovery after unanswered snapshots; bounded candidate lifetime, retry backoff and existing durable airtime budgeting.
+- Gateway can still serve legacy firmware during upgrade; `require_association: true` disables legacy admission. New clients do not silently downgrade.
+- Optional generic `Radio association active` diagnostic. Keep native LAN mDNS and virtual API identity unchanged.
+- One node remains supported; no frequency retune, active PHY scan, multi-gateway selection policy, independent per-node credentials or coordinated profile migration in this release.
+- Host regression and both simulated driver paths tested; target ESPHome compilation and RF qualification pending. See `docs/radio-discovery-050.md`.
+
 # 0.4.2 — Transport consolidation (hardware candidate)
 
 - Unified TX admission/completion scheduling. New native SX126x async API supported conditionally; ESPHome 2026.11.x retains its synchronous backend.

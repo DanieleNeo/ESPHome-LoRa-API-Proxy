@@ -71,6 +71,10 @@ lora_radio:
     max_tx_power: 10  # Raise only within the verified installation policy.
     duty_cycle_percent: 1
 lora_api_gateway:
+  # Radio rendezvous is distinct from LAN mDNS. Allow legacy nodes during rollout.
+  radio_discovery: true
+  network_id: home
+  require_association: false
   id: virtual_gateway
   radio_policy: *gateway_rf_policy
   radio_id: sx1262_hw
@@ -79,6 +83,10 @@ lora_api_gateway:
   encryption_key: !secret tracker_api_key
   radio_key: !secret lora_radio_key
 binary_sensor:
+  - platform: template
+    name: Radio association active
+    entity_category: diagnostic
+    lambda: return id(virtual_gateway).radio_associated();
   - platform: template
     name: Virtual API mDNS published
     entity_category: diagnostic

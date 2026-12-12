@@ -105,6 +105,9 @@ sensor:
     filters:
       - multiply: 4.8837
 lora_api_node:
+  # Discover an authenticated gateway on the shared bootstrap PHY.
+  radio_discovery: true
+  network_id: home
   id: radio_node
   # Independent node policy, advertised to the gateway in authenticated receipts.
   radio_policy:

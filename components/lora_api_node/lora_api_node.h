@@ -4,12 +4,14 @@
 #include "esphome/components/sx126x/sx126x.h"
 #include "esphome/components/lora_api_wire/crypto.h"
 #include "nmea_fix.h"
+#include "esphome/components/lora_api_wire/discovery.h"
 #include "esphome/components/lora_api_wire/control.h"
 #include "esphome/components/lora_api_wire/radio_tx.h"
 #include "esphome/components/lora_api_wire/durable_transport.h"
 namespace esphome::lora_api_node {
 class LoraApiNode : public Component {
  public:
+  void set_discovery(bool enabled,const std::string &network){discovery_enabled_=enabled;network_=network;}
   void set_radio(sx126x::SX126x *r){radio_=r;}
   void set_policy(int cap,uint32_t duty,int initial,int hardware,int profile){max_power_=cap;budget_.limit_ms=duty;power_=initial;hardware_max_=hardware;profile_=profile;}
   void set_identity(const std::string &n,const std::string &f){snapshot_.name=n;snapshot_.friendly=f;}
@@ -22,9 +24,20 @@ class LoraApiNode : public Component {
   float get_setup_priority() const override{return setup_priority::LATE;}
   void setup() override;void loop() override;void dump_config() override;
  protected:
-  enum class TxKind { None, Snapshot, Receipt, CommandReceipt };
+  enum class TxKind { None, Snapshot, Receipt, CommandReceipt, JoinRequest, JoinConfirm };
   TxKind tx_kind_=TxKind::None;
   void finish_tx();
+  void receive_offer(const lora_api_wire::Bytes &packet);
+  void restart_discovery(uint32_t now);
+  void pump_discovery(uint32_t now);
+  enum class JoinState { Search, WaitOffer, Confirm, Associated };
+  JoinState join_state_=JoinState::Search;
+  bool discovery_enabled_=false,join_verified_=false;
+  std::string network_="home";
+  lora_api_wire::Association association_;
+  lora_api_wire::Header request_header_{};
+  lora_api_wire::Bytes join_packet_;
+  uint32_t join_due_=0;
   bool save_settings(int8_t power,uint32_t interval);
   lora_api_wire::SessionGuard response_guard_;
   int max_power_=10;

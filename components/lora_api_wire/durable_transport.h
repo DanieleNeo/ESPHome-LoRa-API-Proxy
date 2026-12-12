@@ -52,6 +52,9 @@ class SnapshotWatermark {
     if(!boot_||!seq_)return false;
     bound_=ready_=true;return true;
   }
+  // Enrollment may renew the current boot, but never replace the durable MAC
+  // or return to an earlier node boot epoch.
+  bool can_pair(const Header &h) const {return ready_&&(!bound_||(h.mac==mac_&&h.boot>=boot_));}
   bool allows(const Header &h) const {
     return ready_&&(!bound_||(h.mac==mac_&&(h.boot>boot_||(h.boot==boot_&&h.seq>seq_))));
   }

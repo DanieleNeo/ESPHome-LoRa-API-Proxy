@@ -25,7 +25,8 @@ static bool fail_nvs_writes=false;
 static unsigned settings_writes=0,handle_seq=0;
 static unsigned descriptor_count=0,command_tx=0,drop_receipts=0;
 static bool drop_all_receipts=false;
-static Bytes last_command,first_full_snapshot;
+static Bytes last_command,first_full_snapshot,old_offer,old_confirm,old_request,associated_snapshot;
+static unsigned join_requests=0,join_offers=0,join_confirms=0,drop_join_confirm=0,drop_join_offer=0;
 struct Frame {sx126x::SX126x *source;Bytes packet;uint32_t due;};
 static std::deque<Frame> air;
 uint32_t esphome::millis(){return clock_ms;}
@@ -65,6 +66,7 @@ class Gateway : public lora_api_gateway::LoraApiGateway {
  public:
   void init(sx126x::SX126x *r,const Key &k,uint32_t epoch){set_radio(r);assert(replay_.restore()&&budget_.restore("lap_gw_air",clock_ms));radio_key_=k;gateway_mac_=gateway_mac;gateway_epoch_=epoch;assert(control_key(k,gateway_mac_,true,down_key_));control_ready_=true;nodes_[0].timeout_ms=420000;p::init_controls(nodes_[0]);}
   p::Node &state(){return nodes_[0];}
+  const Association &session()const{return association_;}
   void power(int v){p::Bytes b;p::fixed_field(b,1,state().power.key);p::float_field(b,2,v);queue_command({51,b});}
   void interval(int v){p::Bytes b;p::fixed_field(b,1,state().interval.key);p::float_field(b,2,v);queue_command({51,b});}
   void ping(){p::Bytes b;p::fixed_field(b,1,p::entity_key("proxy_ping"));queue_command({62,b});}
@@ -73,7 +75,7 @@ class Gateway : public lora_api_gateway::LoraApiGateway {
 };
 class Node : public lora_api_node::LoraApiNode {
  public:
-  void init(sx126x::SX126x *r,const Key &k,sensor::Sensor *sensor){set_radio(r);set_policy(14,36000,10,22,0);set_identity("tracker","Tracker");for(unsigned i=0;i<k.size();i++)set_key_byte(i,k[i]);add_sensor(sensor,"battery","Battery","V","voltage",2);setup();}
+  void init(sx126x::SX126x *r,const Key &k,sensor::Sensor *sensor,bool discover=false,const std::string &network="home"){set_discovery(discover,network);set_radio(r);set_policy(14,36000,10,22,0);set_identity("tracker","Tracker");for(unsigned i=0;i<k.size();i++)set_key_byte(i,k[i]);add_sensor(sensor,"battery","Battery","V","voltage",2);setup();}
   void force_snapshot(){next_snapshot_=clock_ms;}
   int power()const{return power_;}
   unsigned interval()const{return interval_;}
@@ -90,8 +92,17 @@ static void step(Gateway &g,Node &n,sx126x::SX126x &gr,sx126x::SX126x &nr,uint32
    // Half-duplex radio cannot deliver while the destination is transmitting.
    auto *destination=f.source==&gr?&nr:&gr;if(destination->is_transmitting())continue;
 #endif
-   if(f.source==&gr){Key k;Bytes b;Control c;assert(control_key(key,h.mac,true,k)&&unseal(k,f.packet,h,b)&&decode_control(b,c));if(c.sequence==0){++command_tx;last_command=f.packet;}n.receive_packet(f.packet,-93,9);}
-   else if(f.source==&nr){if(h.version==1){++descriptor_count;if(first_full_snapshot.empty()&&h.count==1){Bytes raw;Header check;assert(unseal(key,f.packet,check,raw));if(!is_compact(raw))first_full_snapshot=f.packet;}}else if(drop_all_receipts||drop_receipts){if(drop_receipts)--drop_receipts;continue;}g.receive_packet(f.packet,-91,10);}
+   if(f.source==&gr){Key k;Bytes b;Control c;
+    if(h.version==DISCOVERY_VERSION){++join_offers;if(old_offer.empty())old_offer=f.packet;if(drop_join_offer){--drop_join_offer;continue;}n.receive_packet(f.packet,-93,9);continue;}
+    if(g.session().valid)k=g.session().down;else assert(control_key(key,h.mac,true,k));
+    assert(unseal(k,f.packet,h,b)&&decode_control(b,c));if(c.sequence==0){++command_tx;last_command=f.packet;}n.receive_packet(f.packet,-93,9);}
+   else if(f.source==&nr){
+    if(h.version==DISCOVERY_VERSION){Key k;Bytes b;JoinMessage j;assert(discovery_key(key,h.mac,false,k));
+     if(unseal(k,f.packet,h,b)&&decode_join(b,j)&&j.kind==JoinKind::Request){++join_requests;if(old_request.empty())old_request=f.packet;}
+     else{++join_confirms;if(old_confirm.empty())old_confirm=f.packet;if(drop_join_confirm){--drop_join_confirm;continue;}}
+     g.receive_packet(f.packet,-91,10);continue;}
+    if(h.version==ASSOCIATED_VERSION){++descriptor_count;if(associated_snapshot.empty())associated_snapshot=f.packet;g.receive_packet(f.packet,-91,10);continue;}
+    if(h.version==1){++descriptor_count;if(first_full_snapshot.empty()&&h.count==1){Bytes raw;Header check;assert(unseal(key,f.packet,check,raw));if(!is_compact(raw))first_full_snapshot=f.packet;}}else if(drop_all_receipts||drop_receipts){if(drop_receipts)--drop_receipts;continue;}g.receive_packet(f.packet,-91,10);}
    else assert(false);
   }
  }
@@ -141,6 +152,40 @@ int main(){
  DurableAirtimeBudget reboot_budget;reboot_budget.limit_ms=1000;assert(reboot_budget.restore("test_air",20));assert(!reboot_budget.reserve(20,194));assert(reboot_budget.reserve(3601020,194));
  DurableAirtimeBudget broken;assert(broken.restore("test_fail",0));fail_nvs_writes=true;assert(!broken.reserve(0,194));fail_nvs_writes=false;assert(broken.reserve(0,194));
  SnapshotWatermark watermark;assert(watermark.restore());Header latest{fake_mac,99,1,0,1};fail_nvs_writes=true;assert(!watermark.commit(latest));fail_nvs_writes=false;assert(watermark.commit(latest));SnapshotWatermark restored;assert(restored.restore()&&!restored.allows(latest));latest.seq++;assert(restored.allows(latest));
+ // Independent association tests use clean simulated NVS (fresh deployment).
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;drop_all_receipts=false;
+ sx126x::SX126x gr2,nr2;Gateway paired;Node joining;paired.init(&gr2,key,1);paired.set_discovery(true,true,"home");
+ paired.receive_packet(first_full_snapshot,-90,10);assert(!paired.state().online);
+ joining.init(&nr2,key,&sensor,true);step(paired,joining,gr2,nr2,8000,key);
+ assert(paired.radio_associated()&&paired.state().immediate&&join_requests==1&&join_offers==1&&join_confirms==1);
+ assert(paired.session().data!=paired.session().up&&paired.session().up!=paired.session().down);
+ paired.power(12);step(paired,joining,gr2,nr2,1000,key);assert(joining.power()==12&&paired.state().power.value==12);
+ const auto prior_command=last_command;const auto first_session=paired.session().data;
+ // Strict association refuses legacy data even when the group key is known.
+ assert(!first_full_snapshot.empty());paired.receive_packet(first_full_snapshot,-90,10);assert(paired.radio_associated());
+ // Reboot gateway; old confirmation and associated data must not enroll a node.
+ Gateway restarted;restarted.init(&gr2,key,2);restarted.set_discovery(true,true,"home");
+ restarted.receive_packet(old_request,-90,10);restarted.receive_packet(old_confirm,-90,10);restarted.receive_packet(associated_snapshot,-90,10);assert(!restarted.session().valid&&!restarted.state().online);
+ joining.force_snapshot();step(restarted,joining,gr2,nr2,55000,key);
+ assert(restarted.radio_associated()&&restarted.state().immediate&&restarted.session().data!=first_session);
+ auto writes_before=settings_writes;joining.receive_packet(prior_command,-90,10);joining.receive_packet(old_offer,-90,10);step(restarted,joining,gr2,nr2,1000,key);assert(settings_writes==writes_before&&joining.power()==12);
+ // Lost confirm forces a new discovery instead of silently falling back to v1.
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;
+ sx126x::SX126x gr3,nr3;Gateway lost;Node recovering;lost.init(&gr3,key,1);lost.set_discovery(true,true,"home");
+ drop_join_confirm=1;drop_join_offer=1;recovering.init(&nr3,key,&sensor,true);
+ step(lost,recovering,gr3,nr3,100000,key);assert(lost.radio_associated()&&lost.state().immediate&&drop_join_confirm==0&&drop_join_offer==0);
+ // Network ID mismatch must not publish the virtual device.
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;
+ sx126x::SX126x gr4,nr4;Gateway other;Node wrong;other.init(&gr4,key,1);other.set_discovery(true,true,"home");wrong.init(&nr4,key,&sensor,true,"other");
+ step(other,wrong,gr4,nr4,40000,key);assert(!other.session().valid&&!other.state().online);
+ // Wrong group key and malformed/tampered packets cannot create an association.
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;
+ sx126x::SX126x gr5,nr5;Gateway badkey;Node stranger;badkey.init(&gr5,key,1);badkey.set_discovery(true,true,"home");Key wrong_key{};wrong_key.fill(17);stranger.init(&nr5,wrong_key,&sensor,true);
+ auto tampered=old_request;tampered.back()^=1;badkey.receive_packet(tampered,-90,10);step(badkey,stranger,gr5,nr5,40000,wrong_key);assert(!badkey.session().valid&&!badkey.state().online);
+ JoinMessage j; j.network="home";auto encoded=encode_join(j);JoinMessage decoded;assert(decode_join(encoded,decoded));
+ for(size_t i=0;i<encoded.size();++i){Bytes cut(encoded.begin(),encoded.begin()+i);assert(!decode_join(cut,decoded));}
+ j.profile.sf=12;assert(!decode_join(encode_join(j),decoded));
+ std::cout<<"PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile\n";
  std::cout<<"PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection\n";
  std::cout<<"PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend "<<RadioTx::mode()<<"\n";
 }

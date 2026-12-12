@@ -47,6 +47,10 @@ sx126x:
     then:
       - lambda: id(virtual_gateway).receive_packet(x, rssi, snr);
 lora_api_gateway:
+  # Radio rendezvous is distinct from LAN mDNS. Allow legacy nodes during rollout.
+  radio_discovery: true
+  network_id: home
+  require_association: false
   id: virtual_gateway
   # The legacy package has no local radio manager; keep bootstrap power unchanged.
   radio_policy:
@@ -61,6 +65,10 @@ lora_api_gateway:
   encryption_key: ${tracker_api_key}
   radio_key: ${lora_radio_key}
 binary_sensor:
+  - platform: template
+    name: Radio association active
+    entity_category: diagnostic
+    lambda: return id(virtual_gateway).radio_associated();
   - platform: template
     name: Tracker online
     device_class: connectivity

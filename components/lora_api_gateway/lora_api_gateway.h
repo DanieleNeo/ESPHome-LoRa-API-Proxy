@@ -8,6 +8,7 @@
 #include "esphome/components/lora_api_wire/durable_transport.h"
 #include "esphome/components/sx126x/sx126x.h"
 #include "mdns_registry.h"
+#include "esphome/components/lora_api_wire/discovery.h"
 #include <array>
 #include <deque>
 #include <memory>
@@ -18,6 +19,8 @@ class LoraApiGateway : public Component {
  public:
   LoraApiGateway();
   ~LoraApiGateway();
+  void set_discovery(bool enabled,bool required,const std::string &network){discovery_enabled_=enabled;require_association_=required;network_=network;}
+  bool radio_associated() const {return association_.valid&&nodes_[0].online&&snapshot_header_.version==lora_api_wire::ASSOCIATED_VERSION;}
   void set_radio(sx126x::SX126x *r){radio_=r;}
   void set_policy(int cap,uint32_t duty){(void)cap;budget_.limit_ms=duty;}
   void queue_command(const protocol::Message &m);
@@ -38,11 +41,19 @@ class LoraApiGateway : public Component {
   void setup() override;void loop() override;void dump_config() override;
   float get_setup_priority() const override{return setup_priority::AFTER_WIFI;}
  protected:
-  enum class TxKind { None, Response, Command };
+  enum class TxKind { None, Response, Command, JoinOffer };
   TxKind tx_kind_=TxKind::None;
   uint32_t tx_seq_=0;
   lora_api_wire::SnapshotWatermark replay_;
   void finish_tx();
+  void receive_join(const lora_api_wire::Bytes &packet,uint32_t now);
+  void pump_join(uint32_t now);
+  bool discovery_enabled_=true,require_association_=false;
+  std::string network_="home";
+  lora_api_wire::Association association_,candidate_;
+  lora_api_wire::Bytes offer_packet_;
+  uint32_t offer_due_=0,offer_created_=0;
+  bool offer_pending_=false;
   void close_node(unsigned node);
   void prepare_response(const lora_api_wire::Header &h,uint32_t now);
   void receive_receipt(const lora_api_wire::Bytes &packet,uint32_t now);
