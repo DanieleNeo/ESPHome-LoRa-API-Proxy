@@ -1,4 +1,4 @@
-# LoRa Site Survey — design goals (not implemented in RC2)
+# LoRa Site Survey — design goals (not implemented in RC3)
 
 The site survey is optional and should be reusable independently of the API proxy. It must not bypass the radio scheduler, local regulatory policy, airtime accounting or authenticated migration.
 

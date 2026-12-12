@@ -26,6 +26,9 @@ class LoraApiGateway : public Component {
   void set_radio(sx126x::SX126x *r){radio_=r;}
   void set_policy(int cap,uint32_t duty){(void)cap;budget_.limit_ms=duty;}
   bool request_channel(uint32_t khz);
+  bool forget_node(unsigned slot);
+  std::string member_identity(unsigned slot)const;
+  std::string membership_summary()const;
   uint32_t active_channel() const{return active_channel_;}
   uint32_t preferred_channel() const{return preferred_channel_;}
   const std::string &migration_status()const{return migration_status_;}
@@ -55,14 +58,23 @@ class LoraApiGateway : public Component {
   uint32_t rx_guard_until_=0,tx_started_=0,tx_seq_=0, trial_tx_started_=0;
   void finish_tx();
   bool pump_channel(uint32_t now);
+  enum class MigrationPhase {Idle,Prepare,Commit,Verify,Finalize,Recover};
+  MigrationPhase group_phase_=MigrationPhase::Idle;
+  uint16_t group_members_=0,group_done_=0;
+  int32_t group_token_=0;uint32_t group_id_=0,group_retune_due_=0;
+  int group_wait_slot_=-1;bool group_failed_=false,group_durable_=false;
+  bool pump_group(uint32_t now);
+  void group_receipt(lora_api_wire::Operation op,bool accepted);
+  void group_phase(MigrationPhase phase,uint32_t now);
+  void group_end(bool success);
   void restore_channel_preference();
   bool save_channel_preference(uint32_t khz);
   uint16_t channel_mask_=lora_api_wire::ALL_CHANNELS;
-  uint32_t active_channel_=lora_api_wire::BOOTSTRAP_KHZ,requested_channel_=0,channel_deadline_=0,switch_due_=0;
-  bool channel_switch_ready_=false,channel_trial_=false,channel_recover_=false;
+  uint32_t active_channel_=lora_api_wire::BOOTSTRAP_KHZ,requested_channel_=0,channel_deadline_=0;
+  bool channel_trial_=false;
   std::string migration_status_="Bootstrap active";
   uint32_t preferred_channel_=lora_api_wire::BOOTSTRAP_KHZ, next_window_=0, window_end_=0;
-  bool discovery_window_=false, auto_apply_pending_=false, scan_discovery_=false;
+  bool discovery_window_=false, scan_discovery_=false;
   uint32_t previous_channel_=lora_api_wire::BOOTSTRAP_KHZ;
   void receive_join(const lora_api_wire::Bytes &packet,uint32_t now);
   void pump_join(uint32_t now);

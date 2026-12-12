@@ -1,5 +1,7 @@
 # 0.5.1-rc1 — Coordinated frequency migration
 
+> Historical release notes. The current migration and discovery behavior is documented in [RC3](unanimous-migration-051-rc3.md).
+
 ## Scope and rollout
 
 This candidate changes the actual radio frequency of both endpoints; it does not yet migrate bandwidth, spreading factor, coding rate or preamble. Both endpoints must run this release before requesting a channel change. The bootstrap YAML remains 868.300 MHz, SF7, BW125, CR4/5, preamble 8, sync word 0x1424. No Wi-Fi, OTA, GPIO, secret, entity identity or node telemetry change is required. Upgrade gateway first, node second, retain NVS. A new gateway still accepts a 0.5.0 node on bootstrap; such a node cannot perform the new command.

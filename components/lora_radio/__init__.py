@@ -10,6 +10,7 @@ Radio = ns.class_('LoraRadio',cg.Component)
 ProfileNumber = ns.class_('ProfileNumber',number.Number)
 ProfileButton = ns.class_('ProfileButton',button.Button)
 ProfileChannel = ns.class_('ProfileChannel',select.Select)
+ProfileMember = ns.class_('ProfileMember',select.Select)
 from esphome.components.lora_api_gateway import Gateway
 CHANNELS = ['868.100 MHz','868.150 MHz','868.200 MHz','868.250 MHz','868.300 MHz (bootstrap)','868.350 MHz','868.400 MHz','868.450 MHz','868.500 MHz','869.525 MHz']
 # Name overrides are optional; controls are ordinary registered ESPHome entities.
@@ -21,9 +22,12 @@ NUMBERS = [
     ('preamble','LoRa proposed preamble','',8,32,1),
     ('tx_power','LoRa proposed local TX power','dBm',-3,10,1),
 ]
-BUTTONS = [('save_profile','LoRa apply local TX power'),('restore_defaults','LoRa restore local TX power default'),('apply_channel','LoRa apply operating channel'),('restore_channel','LoRa return to bootstrap channel')]
+BUTTONS = [('save_profile','LoRa apply local TX power'),('restore_defaults','LoRa restore local TX power default'),('apply_channel','LoRa apply operating channel'),('restore_channel','LoRa return to bootstrap channel'),('forget_member','LoRa forget offline member')]
 TEXTS = [('profile_status','LoRa profile status'),('active_profile','LoRa active profile')]
 SCHEMA = {cv.GenerateID():cv.declare_id(Radio),cv.Required('radio_id'):cv.use_id(sx126x.SX126x),cv.Optional('max_tx_power',default=10):cv.int_range(min=-3,max=22),cv.Optional('radio_policy'):cv.All(POLICY_SCHEMA,validate_policy),cv.Optional('gateway_id'):cv.use_id(Gateway),cv.Optional('channel',default={'name':'LoRa proposed operating channel'}):select.select_schema(ProfileChannel,entity_category='config'),cv.Optional('migration_status',default={'name':'LoRa migration status'}):text_sensor.text_sensor_schema(entity_category='diagnostic')}
+SCHEMA[cv.Optional('member_select',default={'name':'LoRa member to forget'})]=select.select_schema(ProfileMember,entity_category='config')
+SCHEMA[cv.Optional('members',default={'name':'LoRa registered members'})]=text_sensor.text_sensor_schema(entity_category='diagnostic')
+SCHEMA[cv.Optional('member_action',default={'name':'LoRa membership action'})]=text_sensor.text_sensor_schema(entity_category='diagnostic')
 for key,name,unit,_,_,_ in NUMBERS:
     SCHEMA[cv.Optional(key,default={'name':name}) if key=='tx_power' else cv.Optional(key)]=number.number_schema(ProfileNumber,entity_category='config',unit_of_measurement=unit)
 for key,name in BUTTONS:
@@ -56,6 +60,10 @@ async def to_code(c):
     cg.add(var.set_channel_mask(mask))
     channel=await select.new_select(c['channel'],var,options=[name for i,name in enumerate(CHANNELS) if mask & (1<<i)])
     cg.add(var.set_channel_select(channel))
+    members=await select.new_select(c['member_select'],var,options=['None']+[f'Slot {i}' for i in range(1,9)])
+    cg.add(var.set_member_select(members))
+    cg.add(var.set_members_sensor(await text_sensor.new_text_sensor(c['members'])))
+    cg.add(var.set_member_action_sensor(await text_sensor.new_text_sensor(c['member_action'])))
     migration=await text_sensor.new_text_sensor(c['migration_status'])
     cg.add(var.set_migration_sensor(migration))
     cap=c.get('radio_policy',{}).get('max_tx_power',c['max_tx_power'])

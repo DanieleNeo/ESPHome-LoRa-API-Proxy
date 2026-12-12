@@ -1,5 +1,7 @@
 # Multi-node registry and independent sessions — 0.5.1-rc2
 
+> Historical release notes. The current migration and discovery behavior is documented in [RC3](unanimous-migration-051-rc3.md).
+
 ## Scope
 
 RC2 is an intermediate release, cumulative from 0.5.1-rc1-fix1 (includes FIX2's Select-triggered migration). It supports independent enrollment and operation of up to eight nodes, not a distributed profile transaction. Multi-member frequency changes are **blocked**, even when only one member is online. This deliberate safety gate remains until unanimous PREPARE/COMMIT/VERIFY is implemented. No wire format changes and no changes to the node YAML are required.

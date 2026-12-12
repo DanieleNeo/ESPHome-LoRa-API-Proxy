@@ -10,8 +10,8 @@
 - 0.5.1-rc1: frequency-only migration, qualified channel Select, independent local channel policies, verification and bootstrap recovery, saved preferred channel and opportunistic discovery windows. Host tests pass; hardware qualification pending.
 - 0.5.1-rc1-fix1: diagnostic/recovery candidate after hardware downlink verification failure; selector rollback and alternative SCAN mode (default RENDEZVOUS).
 - 0.5.1-rc1-fix2: automatic channel migration on explicit Select control; RF investigation of 869.525 MHz; no protocol change.
-- 0.5.1-rc2: persistent multi-node membership, per-node sessions and transport state, bounded registry, independent API endpoints, FIX2 cumulative. Multi-member migration blocked pending unanimous protocol. Host three-node tests pass in both discovery modes; hardware qualification pending.
-- 0.5.1-rc3: unanimous PREPARE/COMMIT/VERIFY and durable reconciliation; explicit membership removal, all registered members including offline nodes; full failure/restart tests.
+- 0.5.1-rc2: persistent multi-node membership, per-node sessions and transport state, bounded registry, independent API endpoints, FIX2 cumulative. Multi-member migration blocked pending unanimous protocol. Host three-node tests pass in both discovery modes; user reported target compilation, multi-node hardware qualification pending.
+- 0.5.1-rc3: unanimous PREPARE/COMMIT/VERIFY/FINALIZE and durable reconciliation; explicit offline membership removal, authenticated rendezvous handoff, all registered members including offline nodes. See [RC3](unanimous-migration-051-rc3.md). Target and multi-node RF qualification pending.
 - 0.5.1-rc4: full modulation migration (BW/SF/CR/preamble), profile-aware airtime and retry deadlines, broader channel policies.
 - 0.5.1: consolidate Network Manager, faster authenticated reboot announcement and on-air qualification. A single transceiver cannot listen to both channels simultaneously.
 - 0.5.2: passive spectrum analyzer and channel survey, optional independent probe.

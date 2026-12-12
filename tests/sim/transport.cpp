@@ -28,6 +28,9 @@ static unsigned settings_writes=0,handle_seq=0;
 static unsigned descriptor_count=0,command_tx=0,drop_receipts=0;
 static bool drop_all_receipts=false;
 static uint32_t drop_snapshot_frequency=0,drop_ack_frequency=0,expect_gateway_frequency=0;
+static Operation last_op=Operation::None;static bool lose_commit_receipt=false;
+static Operation drop_multi_op=Operation::None;static int drop_multi_slot=-1;static bool drop_multi_receipt=false;
+static std::array<Operation,8> multi_last_op{};
 static Bytes last_command,first_full_snapshot,old_offer,old_confirm,old_request,associated_snapshot;
 static unsigned join_requests=0,join_offers=0,join_confirms=0,drop_join_confirm=0,drop_join_offer=0;
 struct Frame {sx126x::SX126x *source;Bytes packet;uint32_t due;uint32_t frequency;};
@@ -104,14 +107,16 @@ static void step(Gateway &g,Node &n,sx126x::SX126x &gr,sx126x::SX126x &nr,uint32
    if(f.source==&gr){Key k;Bytes b;Control c;
     if(h.version==DISCOVERY_VERSION){++join_offers;if(old_offer.empty())old_offer=f.packet;if(drop_join_offer){--drop_join_offer;continue;}n.receive_packet(f.packet,-93,9);continue;}
     if(g.session().valid)k=g.session().down;else assert(control_key(key,h.mac,true,k));
-    assert(unseal(k,f.packet,h,b)&&decode_control(b,c));if(c.sequence==0){++command_tx;last_command=f.packet;}else if(drop_ack_frequency==f.frequency)continue;n.receive_packet(f.packet,-93,9);}
+    assert(unseal(k,f.packet,h,b)&&decode_control(b,c));if(c.sequence==0){++command_tx;last_command=f.packet;last_op=c.op;if(c.op==Operation::ChannelVerify&&drop_ack_frequency==f.frequency)continue;}else if(drop_ack_frequency==f.frequency)continue;n.receive_packet(f.packet,-93,9);}
    else if(f.source==&nr){
     if(h.version==DISCOVERY_VERSION){Key k;Bytes b;JoinMessage j;assert(discovery_key(key,h.mac,false,k));
      if(unseal(k,f.packet,h,b)&&decode_join(b,j)&&j.kind==JoinKind::Request){++join_requests;if(old_request.empty())old_request=f.packet;}
      else{++join_confirms;if(old_confirm.empty())old_confirm=f.packet;if(drop_join_confirm){--drop_join_confirm;continue;}}
      g.receive_packet(f.packet,-91,10);continue;}
     if(h.version==ASSOCIATED_VERSION){if(drop_snapshot_frequency==f.frequency)continue;++descriptor_count;if(associated_snapshot.empty())associated_snapshot=f.packet;g.receive_packet(f.packet,-91,10);continue;}
-    if(h.version==1){++descriptor_count;if(first_full_snapshot.empty()&&h.count==1){Bytes raw;Header check;assert(unseal(key,f.packet,check,raw));if(!is_compact(raw))first_full_snapshot=f.packet;}}else if(drop_all_receipts||drop_receipts){if(drop_receipts)--drop_receipts;continue;}g.receive_packet(f.packet,-91,10);}
+    if(h.version==1){++descriptor_count;if(first_full_snapshot.empty()&&h.count==1){Bytes raw;Header check;assert(unseal(key,f.packet,check,raw));if(!is_compact(raw))first_full_snapshot=f.packet;}}else if(h.version==CONTROL_VERSION&&((lose_commit_receipt&&last_op==Operation::ChannelCommit)||(drop_snapshot_frequency==f.frequency&&last_op==Operation::ChannelVerify))){
+     Header sent;Receipt rr;Bytes rb;if(parse_header(last_command,sent)&&g.session().valid&&unseal(g.session().up,f.packet,h,rb)&&decode_receipt(rb,rr)&&rr.sequence==sent.seq)continue;
+    }else if(drop_all_receipts||drop_receipts){if(drop_receipts)--drop_receipts;continue;}g.receive_packet(f.packet,-91,10);}
    else assert(false);
   }
  }
@@ -133,12 +138,17 @@ static void multi_step(Gateway &g,sx126x::SX126x &gr,std::vector<SimPeer> &nodes
 #if LAP_NATIVE_ASYNC
     if(n.radio->is_transmitting())continue;
 #endif
+    unsigned slot=unsigned(&n-&nodes[0]);Header h;Bytes raw;Control c;
+    if(parse_header(f.packet,h)&&h.version==CONTROL_VERSION&&g.session_at(slot).valid&&unseal(g.session_at(slot).down,f.packet,h,raw)&&decode_control(raw,c)&&c.sequence==0){
+     multi_last_op[slot]=c.op;if(!drop_multi_receipt&&int(slot)==drop_multi_slot&&c.op==drop_multi_op)continue;
+    }
     device_namespace=n.ns;n.node->receive_packet(f.packet,-91,10);}}
    else if(f.frequency==gr.frequency){
 #if LAP_NATIVE_ASYNC
     if(gr.is_transmitting())continue;
 #endif
-    device_namespace.clear();g.receive_packet(f.packet,-90,10);
+    bool drop=false;for(unsigned slot=0;slot<nodes.size();++slot)if(nodes[slot].radio==f.source&&int(slot)==drop_multi_slot&&drop_multi_receipt&&multi_last_op[slot]==drop_multi_op){Header h;if(parse_header(f.packet,h)&&h.version==CONTROL_VERSION)drop=true;}
+    if(!drop){device_namespace.clear();g.receive_packet(f.packet,-90,10);}
    }
   }
  }
@@ -164,15 +174,72 @@ static void test_multi(const Key &key,bool scan){
  g.power_at(0,8);g.power_at(1,9);g.power_at(2,12);multi_step(g,gr,nodes,6000);
  assert(n0.power()==8&&n1.power()==9&&n2.power()==12);
  assert(g.state(0).power.value==8&&g.state(1).power.value==9&&g.state(2).power.value==12);
- assert(!g.request_channel(869525)&&!g.migrating());
+ // All three must prepare before any retune. A rejecting member leaves the old channel intact.
+ auto old=g.active_channel();n2.set_channel_mask(BOOTSTRAP_ONLY);
+ assert(g.request_channel(869525));multi_step(g,gr,nodes,20000);
+ assert(!g.migrating()&&g.active_channel()==old&&r0.frequency==old*1000u&&r1.frequency==old*1000u&&r2.frequency==old*1000u);
+ n2.set_channel_mask(ALL_CHANNELS);
+ drop_multi_slot=2;drop_multi_op=Operation::ChannelPrepare;drop_multi_receipt=true;
+ assert(g.request_channel(869525));multi_step(g,gr,nodes,20000);
+ assert(!g.migrating()&&g.active_channel()==old&&r0.frequency==old*1000u&&r1.frequency==old*1000u&&r2.frequency==old*1000u);
+ drop_multi_slot=-1;drop_multi_op=Operation::None;drop_multi_receipt=false;
+ assert(g.request_channel(869525));multi_step(g,gr,nodes,35000);
+ assert(!g.migrating()&&g.preferred_channel()==869525&&g.active_channel()==869525&&r0.frequency==869525000&&r1.frequency==869525000&&r2.frequency==869525000);
+ assert(g.request_channel(868200));multi_step(g,gr,nodes,35000);
+ assert(!g.migrating()&&g.active_channel()==868200&&g.preferred_channel()==868200&&r0.frequency==868200000&&r1.frequency==868200000&&r2.frequency==868200000);
+ // Verify failure in only one peer cannot publish a durable new channel.
+ drop_multi_slot=2;drop_multi_op=Operation::ChannelVerify;drop_multi_receipt=false;
+ assert(g.request_channel(868400));multi_step(g,gr,nodes,35000);
+ assert(!g.migrating()&&g.preferred_channel()==868200&&g.active_channel()==868200);
+ drop_multi_slot=-1;drop_multi_op=Operation::None;multi_step(g,gr,nodes,250000);
+ assert(g.online_nodes()==3&&r0.frequency==868200000&&r1.frequency==868200000&&r2.frequency==868200000);
+ // A lost FINALIZE after all VERIFYs is reconciled on the durable new channel.
+ drop_multi_slot=2;drop_multi_op=Operation::ChannelFinalize;
+ assert(g.request_channel(868500));multi_step(g,gr,nodes,35000);
+ assert(!g.migrating()&&g.preferred_channel()==868500&&g.active_channel()==868500);
+ drop_multi_slot=-1;drop_multi_op=Operation::None;multi_step(g,gr,nodes,250000);
+ assert(g.online_nodes()==3&&r0.frequency==868500000&&r1.frequency==868500000&&r2.frequency==868500000);
  nodes[2].enabled=false;multi_step(g,gr,nodes,430000);
  assert(g.registered_nodes()==3&&g.online_nodes()==2&&!g.request_channel(869525));
  // The offline peer remains part of membership after a gateway reboot.
  Gateway restart;restart.set_scan_discovery(scan);restart.init(&gr,key,2);restart.set_discovery(true,true,"home");
  assert(restart.registered_nodes()==3&&restart.online_nodes()==0&&restart.slot(m2)==2&&!restart.request_channel(869525));
- n0.force_snapshot();n1.force_snapshot();multi_step(restart,gr,nodes,160000);
+ n0.force_snapshot();n1.force_snapshot();multi_step(restart,gr,nodes,240000);
  assert(restart.registered_nodes()==3&&restart.online_nodes()==2&&restart.state(1).port==6055&&!restart.request_channel(869525));
- std::cout<<"PASS: three-node "<<(scan?"SCAN":"RENDEZVOUS")<<" enrollment, independent telemetry/keys/commands, stable API ports, offline member and reboot migration guard\n";
+ assert(!restart.forget_node(0));
+ bool removed=false;for(unsigned i=0;i<60&&!removed;++i){removed=restart.forget_node(2);if(!removed)multi_step(restart,gr,nodes,1000);}
+ assert(removed&&restart.registered_nodes()==2);
+ Gateway after_remove;after_remove.set_scan_discovery(scan);after_remove.init(&gr,key,3);
+ assert(after_remove.registered_nodes()==2&&after_remove.slot(m2)<0&&after_remove.slot(m1)==1);
+ std::cout<<"PASS: three-node "<<(scan?"SCAN":"RENDEZVOUS")<<" enrollment, independent telemetry/keys/commands, stable API ports, unanimous prepare/commit/verify/finalize, rejection, offline member, reboot and explicit removal\n";
+ fake_mac={1,2,3,4,5,6};
+}
+// A crash before the durable decision must recover the previous channel;
+// a crash after the decision must recover the new one, even without FINALIZE.
+static void test_transaction_restart(const Key &key,bool scan,bool after_commit){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();
+ nvs_values["lap_channel/preferred"]=868500;
+ sx126x::SX126x gr,r0,r1;Gateway g;g.set_scan_discovery(scan);g.init(&gr,key,1);g.set_discovery(true,true,"home");
+ Node n0,n1;sensor::Sensor s0,s1;s0.state=1;s1.state=2;
+ std::vector<SimPeer> nodes;
+ auto enroll=[&](Node &n,sx126x::SX126x &radio,sensor::Sensor &sensor,const Mac &mac,const char *name){
+  fake_mac=mac;device_namespace=std::string(name)+"/";n.set_scan_discovery(scan);n.init(&radio,key,&sensor,true,"home",name);nodes.push_back({&n,&radio,device_namespace});device_namespace.clear();
+  multi_step(g,gr,nodes,100000);
+ };
+ enroll(n0,r0,s0,Mac{1,2,3,4,5,21},"restart-a");enroll(n1,r1,s1,Mac{1,2,3,4,5,22},"restart-b");
+ assert(g.registered_nodes()==2&&g.online_nodes()==2&&r0.frequency==868500000&&r1.frequency==868500000);
+ // At a rendezvous window the gateway may reject requests; retry explicitly while idle.
+ bool started=false;for(unsigned i=0;i<60&&!started;++i){started=g.request_channel(868200);if(!started)multi_step(g,gr,nodes,1000);}
+ assert(started);
+ for(unsigned i=0;i<6000;++i){multi_step(g,gr,nodes,10);if(after_commit?g.preferred_channel()==868200:g.active_channel()==868200)break;}
+ assert(g.migrating()&&g.active_channel()==868200&&g.preferred_channel()==(after_commit?868200u:868500u));
+ // This is a phase boundary before the next transmission, not an in-flight SPI operation.
+ assert(air.empty());
+ sx126x::SX126x fresh;Gateway recovered;recovered.set_scan_discovery(scan);recovered.init(&fresh,key,2);recovered.set_discovery(true,true,"home");
+ assert(recovered.active_channel()==(after_commit?868200u:868500u)&&recovered.registered_nodes()==2);
+ multi_step(recovered,fresh,nodes,400000);
+ assert(recovered.online_nodes()==2&&recovered.radio_associated()&&r0.frequency==recovered.active_channel()*1000u&&r1.frequency==recovered.active_channel()*1000u&&(!scan||fresh.frequency==r0.frequency));
+ std::cout<<"PASS: "<<(scan?"SCAN":"RENDEZVOUS")<<" new peers on operating channel and gateway reboot "<<(after_commit?"after":"before")<<" durable migration decision\n";
  fake_mac={1,2,3,4,5,6};
 }
 int main(){
@@ -240,32 +307,31 @@ int main(){
  // Actual migration over a simulated frequency-selective link. No packet is
  // delivered when the radios are tuned to different channels.
  assert(restarted.request_channel(869525));step(restarted,joining,gr2,nr2,12000,key);
- assert(restarted.active_channel()==869525&&nr2.frequency==869525000&&gr2.frequency==869525000&&!restarted.migrating()&&restarted.migration_status()=="Operating channel verified");
+ assert(restarted.active_channel()==869525&&nr2.frequency==869525000&&gr2.frequency==869525000&&!restarted.migrating()&&restarted.migration_status()=="Operating channel verified by all members");
  restarted.ping();step(restarted,joining,gr2,nr2,2000,key);assert(restarted.state().command_status.find("Confirmed")==0);
  assert(!restarted.request_channel(869000));assert(restarted.request_channel(BOOTSTRAP_KHZ));step(restarted,joining,gr2,nr2,12000,key);
  assert(restarted.active_channel()==BOOTSTRAP_KHZ&&nr2.frequency==868300000&&!restarted.migrating());
  // Lose the retune command receipt: only the node changes frequency; both must
  // return to bootstrap and renew their session without a manual intervention.
- drop_receipts=1;assert(restarted.request_channel(868500));step(restarted,joining,gr2,nr2,90000,key);
+ lose_commit_receipt=true;assert(restarted.request_channel(868500));step(restarted,joining,gr2,nr2,200000,key);lose_commit_receipt=false;
  assert(restarted.active_channel()==BOOTSTRAP_KHZ&&nr2.frequency==868300000&&restarted.radio_associated()&&!restarted.migrating());
  // Persist only after the new channel is actually verified. A rebooted node
  // starts at bootstrap and can find the live gateway in its periodic window.
- drop_snapshot_frequency=868450000;assert(restarted.request_channel(868450));step(restarted,joining,gr2,nr2,90000,key);drop_snapshot_frequency=0;
+ drop_snapshot_frequency=868450000;assert(restarted.request_channel(868450));step(restarted,joining,gr2,nr2,200000,key);drop_snapshot_frequency=0;
  assert(restarted.active_channel()==BOOTSTRAP_KHZ&&nr2.frequency==868300000&&restarted.radio_associated()&&restarted.preferred_channel()==BOOTSTRAP_KHZ);
  joining.set_channel_mask(BOOTSTRAP_ONLY);assert(restarted.request_channel(869525));step(restarted,joining,gr2,nr2,5000,key);
- assert(restarted.active_channel()==BOOTSTRAP_KHZ&&restarted.migration_status()=="Node rejected channel");
+ assert(restarted.active_channel()==BOOTSTRAP_KHZ&&restarted.migration_status().find("Migration aborted before commit")==0);
  joining.set_channel_mask(ALL_CHANNELS);assert(restarted.request_channel(869525));step(restarted,joining,gr2,nr2,12000,key);
  assert(restarted.preferred_channel()==869525&&restarted.active_channel()==869525);
  nr2.frequency=868300000;Node channel_reboot;channel_reboot.init(&nr2,key,&sensor,true);
  step(restarted,channel_reboot,gr2,nr2,180000,key);
  assert(restarted.radio_associated()&&restarted.active_channel()==869525&&nr2.frequency==869525000&&!restarted.migrating());
- // The gateway also starts on rendezvous after reboot and only reapplies the
- // saved preference after a fresh session has been established.
+ // The gateway restores the durable committed frequency after reboot.
  gr2.frequency=868300000;Gateway channel_gateway;channel_gateway.init(&gr2,key,3);channel_gateway.set_discovery(true,true,"home");
- assert(channel_gateway.preferred_channel()==869525&&channel_gateway.active_channel()==BOOTSTRAP_KHZ);
+ assert(channel_gateway.preferred_channel()==869525&&channel_gateway.active_channel()==869525);
  channel_reboot.force_snapshot();step(channel_gateway,channel_reboot,gr2,nr2,150000,key);
  assert(channel_gateway.radio_associated()&&channel_gateway.active_channel()==869525&&nr2.frequency==869525000&&!channel_gateway.migrating());
- std::cout<<"PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel telemetry recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration\n";
+ std::cout<<"PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel verification receipt recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration\n";
  // Reproduce the field failure: all new-channel ACKs disappear while the
  // gateway receives uplinks. Both peers recover and the actual Select rolls back.
  assert(channel_gateway.request_channel(BOOTSTRAP_KHZ));step(channel_gateway,channel_reboot,gr2,nr2,12000,key);
@@ -278,7 +344,7 @@ int main(){
  drop_ack_frequency=869525000;manager.choose_channel(9);
  assert(channel_gateway.migrating()&&picker.published==9);
  manager.choose_channel(8);assert(channel_gateway.migrating()&&picker.published==9);
- step(channel_gateway,channel_reboot,gr2,nr2,95000,key);manager.loop();drop_ack_frequency=0;
+ step(channel_gateway,channel_reboot,gr2,nr2,200000,key);manager.loop();drop_ack_frequency=0;
  assert(channel_gateway.radio_associated()&&channel_gateway.active_channel()==BOOTSTRAP_KHZ&&picker.published==4);
  assert(nr2.configurations>=rearm_before+3); // retune, trial RX re-arm, recovery
  // A valid selection must also succeed without pressing a button.
@@ -294,7 +360,7 @@ int main(){
  assert(!channel_gateway.migrating()&&channel_gateway.active_channel()==BOOTSTRAP_KHZ&&picker.published==4);
  std::cout<<"PASS: automatic Select migration, no-op selection, busy guard, success and node rejection rollback\n";
  channel_reboot.set_channel_mask(ALL_CHANNELS);
- std::cout<<"PASS: field failure reproduced (uplink OK, new-channel downlink ACK lost); RX re-arm, automatic recovery and selector rollback\n";
+ std::cout<<"PASS: new-channel downlink loss reproduced (VERIFY lost); RX re-arm, automatic recovery and selector rollback\n";
  // SCAN mode never opens discovery windows. A cold client sweeps only the local
  // allowlist, including a non-bootstrap channel selected before gateway reboot.
  nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;
@@ -307,7 +373,7 @@ int main(){
  scan_gw.ping();step(scan_gw,scan_node,sgr,snr,2000,key);assert(scan_gw.state().command_status.find("Confirmed")==0);
  assert(scan_gw.request_channel(868500));step(scan_gw,scan_node,sgr,snr,12000,key);
  assert(scan_gw.active_channel()==868500&&scan_gw.preferred_channel()==868500&&snr.frequency==868500000);
- drop_ack_frequency=868100000;assert(scan_gw.request_channel(868100));step(scan_gw,scan_node,sgr,snr,150000,key);drop_ack_frequency=0;
+ drop_ack_frequency=868100000;assert(scan_gw.request_channel(868100));step(scan_gw,scan_node,sgr,snr,250000,key);drop_ack_frequency=0;
  assert(scan_gw.active_channel()==868500&&scan_gw.radio_associated()&&snr.frequency==868500000);
  // Reboot gateway on persisted operating frequency. Client recovers using scan.
  sgr.frequency=868300000;Gateway scan_reboot;scan_reboot.set_scan_discovery(true);scan_reboot.init(&sgr,key,2);scan_reboot.set_discovery(true,true,"home");
@@ -339,6 +405,7 @@ int main(){
  j.profile.frequency=868300000;j.profile.sf=12;assert(!decode_join(encode_join(j),decoded));
  std::cout<<"PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile\n";
  test_multi(key,false);test_multi(key,true);
+ test_transaction_restart(key,false,false);test_transaction_restart(key,false,true);test_transaction_restart(key,true,false);test_transaction_restart(key,true,true);
  std::cout<<"PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection\n";
  std::cout<<"PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend "<<RadioTx::mode()<<"\n";
 }

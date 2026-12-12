@@ -1,5 +1,7 @@
 # Discovery modes and migration safety — 0.5.1-rc1-fix1
 
+> Historical release notes. The current migration and discovery behavior is documented in [RC3](unanimous-migration-051-rc3.md).
+
 ## Scope and hardware incident
 
 The 0.5.1-rc1 hardware logs (2026-12-12) show that the 869525 kHz trial accepted an authenticated uplink (snapshot 7) after both endpoints changed frequency. The gateway attempted five ACK transmissions, all reporting driver result zero; the node did not accept an ACK. Both endpoints recovered to 868300 kHz and established a fresh session. A second observed trial at 868250 kHz timed out before the initial command receipt. Neither observation establishes the underlying RF or driver cause.

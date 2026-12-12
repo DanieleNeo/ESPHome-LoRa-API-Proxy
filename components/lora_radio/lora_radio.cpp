@@ -29,10 +29,11 @@ void LoraRadio::setup(){
   ready_=backend_.ready();
   desired_.frequency_khz=active_.frequency_khz;desired_.bandwidth_khz=active_.bandwidth_khz;desired_.sf=active_.sf;desired_.cr=active_.cr;desired_.preamble=active_.preamble;
   if(!ready_ || !apply_local(backend_,desired_,active_,cap_)){error_="Radio configuration failed";ESP_LOGE(TAG,"%s",error_.c_str());}
-  if(gateway_)candidate_channel_=gateway_->preferred_channel();
+  if(gateway_)candidate_channel_=gateway_->active_channel();
+  if(member_select_)member_select_->publish_state(0);
   publish_controls();
 }
-void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.5.1-rc2: %s; %s",active_profile().c_str(),status().c_str());}
+void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.5.1-rc3: %s; %s",active_profile().c_str(),status().c_str());}
 void LoraRadio::stage(Profile p){if(!ready_)return;if(!p.valid(cap_)){error_="Invalid bootstrap profile or TX limit; change rejected";return;}desired_=p;saved_=false;error_.clear();}
 void LoraRadio::stage_frequency(float x){if(!std::isfinite(x)||x<868.09f||x>868.51f)return;auto p=desired_;p.frequency_khz=uint32_t(std::lround(x*1000));stage(p);}
 void LoraRadio::stage_bandwidth(float x){if(x!=125&&x!=250)return;auto p=desired_;p.bandwidth_khz=uint16_t(x);stage(p);}
@@ -105,10 +106,17 @@ void LoraRadio::choose_channel(size_t index){
   }
   publish_controls();
 }
+void LoraRadio::choose_member(size_t index){
+ selected_member_=0;selected_member_mac_.clear();
+ if(gateway_&&index>0&&index<=8){auto mac=gateway_->member_identity(index-1);if(!mac.empty()){selected_member_=unsigned(index);selected_member_mac_=mac;}}
+ if(member_select_)member_select_->publish_state(selected_member_);
+ if(member_action_sensor_)member_action_sensor_->publish_state(selected_member_?"Selected "+selected_member_mac_+"; press Forget offline member to confirm":"No member selected");
+}
 void LoraRadio::loop(){
   auto now=millis();if(uint32_t(now-last_publish_)<250)return;last_publish_=now;
   auto migration=gateway_?gateway_->migration_status():"Gateway not linked";
   auto active=active_profile();
+  if(gateway_&&members_sensor_){auto members=gateway_->membership_summary();if(members!=last_members_){last_members_=members;members_sensor_->publish_state(members);}}
   const bool migrating=gateway_&&gateway_->migrating();
   // The selector is a proposal while editing, but must reflect the actual channel
   // after a completed or aborted transaction, including automatic recovery.
@@ -125,6 +133,12 @@ void LoraRadio::press(unsigned index){
     last_migrating_=gateway_->migrating();
     if(!last_migrating_)candidate_channel_=gateway_->active_channel();
   }}
+  else if(index==4){
+    const bool match=gateway_&&selected_member_&&gateway_->member_identity(selected_member_-1)==selected_member_mac_;
+    const bool ok=match&&gateway_->forget_node(selected_member_-1);
+    selected_member_=0;selected_member_mac_.clear();if(member_select_)member_select_->publish_state(0);
+    if(member_action_sensor_)member_action_sensor_->publish_state(ok?"Offline member forgotten":"Removal rejected: select a registered offline member; radio must be idle");
+  }
   else return;
   publish_controls();
 }

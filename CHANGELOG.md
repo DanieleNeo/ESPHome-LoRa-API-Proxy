@@ -1,3 +1,11 @@
+# 0.5.1-rc3 — Unanimous channel migration and member administration
+
+- Freeze all durable members (one to eight) at transaction start; refuse offline/unassociated members, in-flight join candidates or busy command queues. PREPARE and COMMIT run on the old channel, VERIFY and FINALIZE on the candidate. A per-transaction token binds the phases; authenticated receipts correlate the exact addressed command. No retune before every READY. No durable new channel before every VERIFY.
+- Directed sequential phase commands, bounded retries and local trial lease. A partial failure before the durable decision returns the gateway to the previous operating channel; a finalization failure after the durable decision retains the new channel and waits for rediscovery. Both discovery modes reconcile with the NVS-selected channel on reboot.
+- RENDEZVOUS offers may carry an authenticated operating-channel handoff; only the joining node retunes, never the existing network. Randomized search timing reduces lockstep with periodic windows. SCAN still has no discovery windows.
+- Explicit offline member removal from native HA controls, durable tombstones, stable remaining slots/ports and refusal of stale selected identities. Removal is not revocation of the shared network key.
+- Requires updating both gateway and nodes for migration; YAML and secrets are unchanged. Fixed PHY, conservative common airtime budget, up to eight registered devices. No claim of RF qualification or solution to the 869.525 MHz field failure.
+
 # 0.5.1-rc2 — Multi-node registry and independent sessions
 
 - Cumulative from FIX1, including FIX2 automatic Select migration and rollback; no wire format or YAML change.

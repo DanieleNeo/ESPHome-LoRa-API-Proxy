@@ -35,3 +35,8 @@ Header versions 3 (discovery) and 4 (session-bound telemetry) reuse the 18-byte 
 ## 0.5.1-rc2 multi-node extension
 
 No wire format change. The gateway routes by full MAC and uses independent session, replay and reassembly state. A single shared gateway epoch/sequence and physical airtime budget are retained. The stable virtual API ports default to 6054–6061, with four sessions per peer and sixteen total. See [RC2 architecture](multi-node-051-rc2.md). The earlier single-node API description above is historical.
+
+
+## 0.5.1-rc3 transaction extension
+
+The v2 frame layout is unchanged. Standalone control operations 6–9 represent ChannelPrepare, ChannelCommit, ChannelVerify, and ChannelFinalize. Their signed 32-bit value is a positive transaction token: bits 4–30 encode the nonzero per-gateway-boot transaction number, bits 0–3 the index in the fixed operating-channel table. Bit 31 must be clear. Session keys, MAC, epoch and receipt sequence bind the individual operations. Nodes accept COMMIT, VERIFY and FINALIZE only with the matching token and local phase; PREPARE and COMMIT independently validate channel policy. Old nodes reject unknown operations, so no migration fallback is attempted. Discovery v3 adds an optional offer-only extension: marker 2 followed by little-endian uint32 operating kHz. Marker 1 (SCAN) is unchanged and mutually exclusive with marker 2. See [RC3](unanimous-migration-051-rc3.md).

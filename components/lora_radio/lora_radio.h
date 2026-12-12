@@ -24,6 +24,10 @@ class LoraRadio : public Component {
   void set_channel_select(select::Select *s){channel_select_=s;}
   void set_migration_sensor(text_sensor::TextSensor *s){migration_sensor_=s;}
   void choose_channel(size_t index);
+  void choose_member(size_t index);
+  void set_member_select(select::Select *s){member_select_=s;}
+  void set_members_sensor(text_sensor::TextSensor *s){members_sensor_=s;}
+  void set_member_action_sensor(text_sensor::TextSensor *s){member_action_sensor_=s;}
   void loop() override;
   void set_radio(sx126x::SX126x *radio){backend_.bind(radio);}
   void set_max_power(int cap){cap_=cap;}
@@ -57,7 +61,10 @@ class LoraRadio : public Component {
  protected:
   NativeBackend backend_;
   lora_api_gateway::LoraApiGateway *gateway_=nullptr;
-  select::Select *channel_select_=nullptr;
+  select::Select *channel_select_=nullptr,*member_select_=nullptr;
+  text_sensor::TextSensor *members_sensor_=nullptr,*member_action_sensor_=nullptr;
+  std::string last_members_,selected_member_mac_;
+  unsigned selected_member_=0;
   text_sensor::TextSensor *migration_sensor_=nullptr;
   std::string last_migration_,last_active_;
   uint16_t channel_mask_=0x3ff;
@@ -83,6 +90,13 @@ class ProfileChannel final : public select::Select {
   explicit ProfileChannel(LoraRadio *parent):parent_(parent){}
  protected:
   void control(size_t index) override {parent_->choose_channel(index);}
+  LoraRadio *parent_;
+};
+class ProfileMember final : public select::Select {
+ public:
+  explicit ProfileMember(LoraRadio *parent):parent_(parent){}
+ protected:
+  void control(size_t index) override {parent_->choose_member(index);}
   LoraRadio *parent_;
 };
 class ProfileButton final : public button::Button {

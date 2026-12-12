@@ -32,6 +32,9 @@ class LoraApiNode : public Component {
   uint16_t channel_mask_=lora_api_wire::ALL_CHANNELS;
   uint32_t active_channel_=lora_api_wire::BOOTSTRAP_KHZ, pending_channel_=0, channel_deadline_=0, switch_due_=0;
   bool channel_trial_=false, channel_switch_ready_=false, channel_recover_=false;
+  uint32_t join_handoff_=0;
+  int32_t migration_token_=0; uint32_t migration_lease_=0,trial_rearm_due_=0;
+  bool migration_committed_=false,migration_verified_=false;
   bool pump_channel(uint32_t now);
   void receive_offer(const lora_api_wire::Bytes &packet);
   void restart_discovery(uint32_t now);

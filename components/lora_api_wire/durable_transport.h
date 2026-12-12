@@ -45,15 +45,17 @@ class SnapshotWatermark {
   bool restore(unsigned slot=0) {
     if(slot>7)return false;
     key_=slot==0?"snapshot":"snapshot"+std::to_string(slot);
-    ready_=false;bound_=false;nvs_handle_t h;
+    ready_=false;bound_=false;retired_=false;nvs_handle_t h;
     if(nvs_open("lap_rx_guard",NVS_READWRITE,&h)!=ESP_OK)return false;
     std::array<uint8_t,14> b{};size_t len=b.size();auto e=nvs_get_blob(h,key_.c_str(),b.data(),&len);nvs_close(h);
     if(e==ESP_ERR_NVS_NOT_FOUND){ready_=true;return true;}
     if(e!=ESP_OK||len!=b.size())return false;
     std::copy_n(b.begin(),6,mac_.begin());boot_=get32(b.data()+6);seq_=get32(b.data()+10);
-    if(!boot_)return false;
+    if(!boot_){if(mac_!=Mac{}||seq_)return false;retired_=ready_=true;return true;}
     bound_=ready_=true;return true;
   }
+  bool forget(){if(!ready_)return false;if(!store(Mac{},0,0))return false;bound_=false;retired_=true;return true;}
+  bool retired() const{return retired_;}
   bool bound() const{return bound_;}
   const Mac &mac()const{return mac_;}
   bool matches(const Mac &m)const{return bound_&&mac_==m;}
@@ -78,9 +80,9 @@ class SnapshotWatermark {
     nvs_handle_t n;if(nvs_open("lap_rx_guard",NVS_READWRITE,&n)!=ESP_OK)return false;
     auto e=nvs_set_blob(n,key_.c_str(),b.data(),b.size());if(e==ESP_OK)e=nvs_commit(n);nvs_close(n);
     if(e!=ESP_OK)return false;
-    mac_=mac;boot_=boot;seq_=seq;bound_=true;return true;
+    mac_=mac;boot_=boot;seq_=seq;bound_=true;retired_=false;return true;
   }
   std::string key_="snapshot";
-  Mac mac_{};uint32_t boot_=0,seq_=0;bool bound_=false,ready_=false;
+  Mac mac_{};uint32_t boot_=0,seq_=0;bool bound_=false,ready_=false,retired_=false;
 };
 }
