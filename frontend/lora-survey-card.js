@@ -38,7 +38,7 @@ class LoRaSurveyCard extends HTMLElement {
     const q=id=>this.querySelector('#'+id);this.q=q;
     q('start').onclick=()=>this.press(config.start);q('stop').onclick=()=>this.press(config.stop);
     q('single').hidden=!config.single;q('single').onclick=()=>this.press(config.single);
-    if(config.single)q('start').textContent='Start hybrid';
+    if(config.single)q('start').textContent='Start monitor';
     q('start').disabled=!config.start;q('stop').disabled=!config.stop;
     q('mode').onchange=e=>{this.mode=e.target.value;this.draw();};
     q('clear').onclick=()=>{this.history=[];this.hold=this.frame?this.frame.bins.map(b=>b.peak):[];this.draw();};
@@ -65,13 +65,13 @@ class LoRaSurveyCard extends HTMLElement {
     const wf=this.q('waterfall'), t=wf.getContext('2d');c.clearRect(0,0,w,h);t.clearRect(0,0,wf.width,wf.height);if(!this.frame)return;
     const style=getComputedStyle(this), fg=style.getPropertyValue('--primary-text-color').trim()||'#888', axis=style.getPropertyValue('--divider-color').trim()||'#8885';
     const bins=this.frame.bins, l=62,r=18,top=15,bot=35,W=w-l-r,H=h-top-bot,occ=this.mode==='occupancy';
-    const low=occ?0:-130, high=occ?100:0;
+    const low=occ?0:-130, high=occ?100:Math.min(0,Math.max(-60,10*Math.ceil(Math.max(...bins.map((b,i)=>this.mode==='hold'?this.hold[i]:b[this.mode]))/10)+10));
     const x=i=>l+(bins.length===1?W/2:i*W/(bins.length-1)), y=v=>top+H*(1-Math.max(0,Math.min(1,(v-low)/(high-low))));
     c.font='14px sans-serif';c.fillStyle=fg;c.strokeStyle=axis;c.textAlign='right';
-    for(let v=occ?0:-120;v<=high;v+=20){c.beginPath();c.moveTo(l,y(v));c.lineTo(w-r,y(v));c.stroke();c.fillText(String(v),l-8,y(v)+5);}
-    c.textAlign='center';for(let j=0;j<=7;j++){const i=Math.round(j*(bins.length-1)/7);c.fillText(bins[i].f.toFixed(3),x(i),h-12);if(bins.length===1)break;}
+    for(let v=occ?0:-130;v<=high;v+=occ?20:10){c.beginPath();c.moveTo(l,y(v));c.lineTo(w-r,y(v));c.stroke();c.fillText(String(v),l-8,y(v)+5);}
+    c.textAlign='center';for(let j=0;j<=7;j++){const i=Math.round(j*(bins.length-1)/7);c.fillText(bins[i].f.toFixed(3),x(i),h-15);if(bins.length===1)break;}
     c.strokeStyle='#35a2da';c.lineWidth=2;c.beginPath();bins.forEach((b,i)=>{const v=this.mode==='hold'?this.hold[i]:b[this.mode];if(i)c.lineTo(x(i),y(v));else c.moveTo(x(i),y(v));});c.stroke();
-    c.fillStyle=fg;c.textAlign='left';c.fillText(occ?'%':'dBm',4,13);c.fillText('MHz',w-52,h-2);
+    c.fillStyle=fg;c.textAlign='left';c.fillText(occ?'%':'dBm',4,13);c.textAlign='center';c.fillText('MHz',l+W/2,h-1);
     t.fillStyle='#101827';t.fillRect(0,0,wf.width,wf.height);const bw=(wf.width-l-r)/bins.length,bh=wf.height/60;
     this.history.forEach((frame,row)=>frame.bins.forEach((b,i)=>{const a=Math.max(0,Math.min(1,(b.peak+127.5)/67.5));t.fillStyle=`hsl(${240-240*a} 90% ${15+40*a}%)`;t.fillRect(l+i*bw,row*bh,bw+0.25,bh);}));
   }

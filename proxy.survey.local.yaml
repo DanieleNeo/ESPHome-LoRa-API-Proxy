@@ -133,7 +133,8 @@ lora_gateway_survey:
   samples_per_bin: 8
   settle_ms: 15
   sample_spacing_ms: 10
-  sweep_pause_ms: 1500
+  sweep_pause_ms: 250
+  monitor_timeout_seconds: 300
   threshold_dbm: -95
   chunks:
     - name: LoRa survey chunk 1

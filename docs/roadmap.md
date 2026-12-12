@@ -17,9 +17,10 @@
 - 0.5.1-rc6: bounded authenticated restart hints, idle airtime checkpoint and gateway budget diagnostics; both simulated TX backends pass. See [RC6](network-manager-051-rc6.md).
 - 0.5.1: complete hardware qualification of the network manager; wider PHY bounds remain an optional later qualification. A single transceiver cannot listen to both channels simultaneously.
 - 0.5.2-alpha1: laboratory-only volatile override, control reserve, remote airtime diagnostics; independent RX-only sweep probe and Lovelace card. Host tests pass; target and live HA/RF qualification pending. See [alpha1 guide](airtime-and-survey-052-alpha1.md).
-- 0.5.2-alpha2: optional shared gateway survey on the legacy SX126x (Hybrid slices and bounded Single sweep), restoration guard and updated card. Host simulation passes; target/RF/HA pending. See [alpha2 guide](shared-survey-052-alpha2.md).
+- 0.5.2-alpha2: optional shared gateway survey on the legacy SX126x (Hybrid slices and bounded Single sweep), restoration guard and updated card. User reports shared scan and HA card work. See [alpha2 guide](shared-survey-052-alpha2.md).
+- 0.5.2-alpha3: replace Hybrid with exclusive continuous Spectrum Monitor and bounded single sweep; zero gateway TX while monitoring, automatic restoration, unchanged node wire. See [Monitor mode](monitor-mode-052-alpha3.md).
 - 0.5.2: qualify standalone and shared analyzer and channel survey against physical measurements; coordinated long network suspension, native async shared support and per-sub-band accounting remain open.
-- 0.5.3: passive network survey and protocol detection for LoRa API Proxy, Meshtastic and MeshCore; see [site survey roadmap](site-survey-roadmap.md).
+- 0.5.3: bounded one-shot Site Survey in the same exclusive Monitor ownership model, returning automatically to Operational; passive network survey and protocol detection for LoRa API Proxy, Meshtastic and MeshCore; see [site survey roadmap](site-survey-roadmap.md).
 - 0.6.0: automatic discovery of non-internal ESPHome entities and selected actuator types, confirmed command results.
 - 0.7.0: distributed site survey and channel recommendations, multi-node scaling and qualification, per-node credentials, airtime budget, adaptive power and more efficient metadata/state updates.
 - 0.8.x / after reliable bidirectional transport: radio firmware transfer with resumable chunks, signature verification, inactive OTA partition, rollback and power/airtime safeguards. Prototype a native OTA ingress separately; never pretend the remote flash succeeded before confirmation.

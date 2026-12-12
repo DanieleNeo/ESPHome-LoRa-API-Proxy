@@ -39,7 +39,7 @@ bool GatewaySurvey::sample(uint8_t &raw){
 }
 bool GatewaySurvey::acquire(){
  if(gpio_get_level(static_cast<gpio_num_t>(dio1_gpio_))||gpio_get_level(static_cast<gpio_num_t>(busy_gpio_))||!gateway_->survey_acquire())return false;
- lease_=millis();
+ // Hold exclusive ownership across every sweep and inter-sweep delay.
  // No second SPI client and no reset during acquisition. Mask DIO IRQ before scanning;
  // the legacy driver loop returns immediately while DIO1 is low.
  if(!write({0x80,0})||!write({0x08,0,0,0,0,0,0,0,0})||!write({0x02,0xff,0xff})||!write({0x8b,7,bw_,1,0})){fail("Survey setup failed");return false;}
@@ -58,37 +58,34 @@ bool GatewaySurvey::release(){
 void GatewaySurvey::fail(const char *reason){running_=false;bins_.clear();ESP_LOGE(TAG,"%s",reason);if(release())publish(reason);}
 void GatewaySurvey::start(bool single){
  if(is_failed()||running_||restore_pending_)return;
- bins_.clear();readings_.clear();frequency_=first_;due_=millis();tuned_=false;single_=single;running_=true;publish(single?"Single sweep - waiting for radio":"Hybrid - waiting for radio");
+ bins_.clear();readings_.clear();frequency_=first_;started_=due_=progress_due_=millis();tuned_=false;single_=single;running_=true;publish("Monitor requested - waiting for radio");
 }
 void GatewaySurvey::stop(){if(is_failed())return;running_=false;bins_.clear();if(release())publish("Gateway mode - idle");}
 void GatewaySurvey::loop(){
- if(is_failed()||int32_t(millis()-due_)<0)return;
- if(restore_pending_){if(release())publish("Gateway mode - restored after error");return;}
+ if(is_failed())return;
+ const auto now=millis();
+ if(restore_pending_){if(int32_t(now-due_)>=0&&release())publish("Gateway mode - restored after error");return;}
  if(!running_)return;
+ // Absolute deadline includes acquisition wait and all inter-sweep delays.
+ if(uint32_t(now-started_)>=timeout_ms_){running_=false;bins_.clear();if(release())publish("Gateway mode - monitor safety timeout");return;}
+ if(int32_t(now-due_)<0)return;
  if(!gateway_->survey_owned()){
   if(!acquire()){if(running_)due_=millis()+100;return;}
-  publish(single_?"Single sweep - radio reserved":"Hybrid - scanning slice");
+  publish(single_?"Monitor - single sweep":"Monitor - continuous RX only");
  }
- // Short hybrid leases leave room for traffic. Single sweep is bounded and
- // aborts rather than holding the radio indefinitely.
- if(gateway_->survey_should_yield()){
-  if(single_){fail("Single sweep interrupted by network command");return;}
-  if(!release()){running_=false;return;}if(status_)status_->publish_state("Hybrid - gateway interval; "+std::to_string(bins_.size())+"/"+std::to_string((last_-first_)/step_+1)+" bins");due_=millis()+1500;return;
- }
- if(uint32_t(millis()-lease_)>=(single_?20000u:750u)){
-  if(single_){fail("Single sweep exceeded 20 s; use Hybrid or narrow the span");return;}
-  if(!release()){running_=false;return;}if(status_)status_->publish_state("Hybrid - gateway interval; "+std::to_string(bins_.size())+"/"+std::to_string((last_-first_)/step_+1)+" bins");due_=millis()+1500;return;
+ if(int32_t(now-progress_due_)>=0){
+  if(status_)status_->publish_state(std::string(single_?"Monitor - single sweep; ":"Monitor - spectrum; ")+std::to_string(bins_.size())+"/"+std::to_string((last_-first_)/step_+1)+" bins; "+std::to_string((timeout_ms_-uint32_t(now-started_)+999u)/1000u)+" s remaining");
+  progress_due_=now+1000u;
  }
  if(!tuned_){if(!tune_bin()){fail("Survey retune failed");return;}tuned_=true;due_=millis()+settle_;return;}
  uint8_t raw=0;if(!sample(raw)){fail("Survey RSSI read failed");return;}
  readings_.push_back(raw);due_=millis()+spacing_;if(readings_.size()<samples_)return;
  bins_.push_back(summarize(readings_,threshold_));readings_.clear();tuned_=false;
  if(frequency_!=last_){frequency_+=step_;return;}
- if(!release()){running_=false;return;}
  if(++seq_==0)++seq_;
  for(unsigned i=0;i<chunks_.size();++i)if(chunks_[i])chunks_[i]->publish_state(encode_chunk(boot_,seq_,first_,step_,bins_,i));
  ESP_LOGD(TAG,"Sweep %u complete; %u bins",unsigned(seq_),unsigned(bins_.size()));bins_.clear();frequency_=first_;
- if(single_){running_=false;publish("Gateway mode - sweep complete");}else{publish("Hybrid - gateway interval");due_=millis()+std::max<uint32_t>(1500,pause_);}
+ if(single_){running_=false;if(release())publish("Gateway mode - sweep complete");}else{publish("Monitor - sweep complete; RX only");due_=millis()+pause_;}
 }
-void GatewaySurvey::dump_config(){ESP_LOGCONFIG(TAG,"Shared gateway survey 0.5.2-alpha2: %u-%u kHz; RX only",unsigned(first_),unsigned(last_));}
+void GatewaySurvey::dump_config(){ESP_LOGCONFIG(TAG,"Shared gateway survey 0.5.2-alpha3: %u-%u kHz; RX only",unsigned(first_),unsigned(last_));}
 }

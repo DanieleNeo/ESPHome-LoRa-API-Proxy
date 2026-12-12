@@ -32,6 +32,7 @@ CONFIG_SCHEMA = cv.All(cv.Schema({
     cv.Optional('settle_ms',default=15): cv.int_range(min=10,max=200),
     cv.Optional('sample_spacing_ms',default=10): cv.int_range(min=5,max=200),
     cv.Optional('sweep_pause_ms',default=1500): cv.int_range(min=100,max=60000),
+    cv.Optional('monitor_timeout_seconds',default=300): cv.int_range(min=30,max=1800),
     cv.Optional('threshold_dbm',default=-95): cv.int_range(min=-127,max=-1),
     cv.Optional('status',default={'name':'LoRa survey status'}): text_sensor.text_sensor_schema(entity_category='diagnostic'),
     cv.Optional('start',default={'name':'LoRa survey start'}): button.button_schema(SurveyButton),
@@ -60,6 +61,7 @@ async def to_code(c):
     cg.add(var.set_gateway(await cg.get_variable(c['gateway_id'])))
     cg.add(var.set_busy_gpio(c['busy_gpio']));cg.add(var.set_dio1_gpio(c['dio1_gpio']))
     cg.add(var.set_plan(c['start_khz'],c['end_khz'],c['step_khz'],BW[c['bandwidth_khz']],c['samples_per_bin'],c['settle_ms'],c['sample_spacing_ms'],c['sweep_pause_ms'],-2*c['threshold_dbm']))
+    cg.add(var.set_monitor_timeout(c['monitor_timeout_seconds']))
     cg.add(var.set_status(await text_sensor.new_text_sensor(c['status'])))
     await button.new_button(c['start'],var,1);await button.new_button(c['single'],var,2);await button.new_button(c['stop'],var,0)
     for i,chunk in enumerate(c['chunks']): cg.add(var.set_chunk(i,await text_sensor.new_text_sensor(chunk)))

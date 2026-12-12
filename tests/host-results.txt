@@ -4,11 +4,11 @@ PASS: profile bounds, encoding, local-only apply, failed backend, diagnostic IDs
 PASS: control/receipt codec, bounds, duplicate/replay guard, descriptor recovery, compact states, airtime budget, native Number/Button/Text messages
 PASS: immediate codec, session isolation, interleaved ACK/retry, capability bounds, ping, configurable airtime
 PASS: passive survey plan, PLL conversion, linear-power mean, peak, floor, occupancy and bounded chunk framing
+PASS: actual durable checkpoint expression, unsigned int and unsigned long, rounding and cap boundaries (host type model)
 PASS: EU868 ERP/duty policy, explicit authorized/lab caps, hardware ceiling and laboratory-only opt-in
 PASS: channel allowlists, bootstrap requirement and Python/C++ channel-plan parity
 PASS: finite SCAN modulation catalog, bootstrap preset and subset validation
 PASS: Python/C++ SCAN preset parity
-PASS: actual durable checkpoint expression, unsigned int and unsigned long, rounding and cap boundaries (host type model)
 PASS: proxy standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: tracker standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: no required packages; legacy package files still available
@@ -26,9 +26,10 @@ PASS: staged Select and explicit Apply, no-op selection, busy guard, success and
 PASS: new-channel downlink loss reproduced (VERIFY lost); RX re-arm, automatic recovery and selector rollback
 PASS: SCAN discovery on saved non-bootstrap channel without gateway windows; ping, migration, rollback to previous verified channel, restart and mode mismatch rejection
 PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile
+PASS: continuous monitor deadline and acquisition timeout; no radio TX during monitor
 PASS: bounded single sweep, no incomplete publication, BUSY failure and fail-closed restoration
-PASS: live associated node command preempts hybrid scan, committed PHY and NVS preserved
-PASS: actual shared survey scheduler, exclusive lease, DIO gating, no TX, sweep chunks, migration/power guard, error restoration and hybrid slices
+PASS: continuous monitor rejects commands, zero gateway TX and airtime, restore committed PHY/NVS and live Ping after Stop
+PASS: actual shared survey scheduler, exclusive lease, DIO gating, no TX, sweep chunks, migration/power guard, error restoration and continuous exclusive sweeps
 PASS: exhausted cold boot recovers after expiry; EU868 override denied; opt-in laboratory local recovery, authenticated remote disable/enable and diagnostic receipts
 PASS: restart hints suppressed without enrolled members, when disabled, with exhausted budget and after bounded window
 PASS: authenticated bounded restart hint, RENDEZVOUS recovery without forced snapshot, wrong key/MAC/network/mode and stale/tampered hint rejection
@@ -72,4 +73,4 @@ PASS: SCAN new peers on operating channel and gateway reboot after durable migra
 PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend native async
 PASS: Python source syntax
-NOTE: ESPHome/ESP-IDF target compile, native IRQ/RF behavior, live HA and real multi-node qualification pending.
+NOTE: ESPHome/ESP-IDF target compile, native IRQ/RF behavior, live HA and real multi-node qualification pending. Shared Monitor zero TX refers to gateway, not unmodified remote nodes.

@@ -91,6 +91,7 @@ class Gateway : public lora_api_gateway::LoraApiGateway {
   void lab_command(bool enabled){p::Bytes b;p::fixed_field(b,1,p::entity_key(enabled?"proxy_lab_enable":"proxy_lab_disable"));queue_command({62,b});}
   void announce_restart(){arm_restart_announcements();}
   void deny_airtime(){budget_.limit_ms=0;}
+  uint32_t radio_tx_count()const{return tx_started_;}
 };
 class Node : public lora_api_node::LoraApiNode {
  public:
@@ -411,12 +412,23 @@ static void test_shared_survey(const Key &key){
  survey.start(true);survey.loop();radio.bad_restore_sample=true;survey.stop();assert(gw.survey_owned()&&status.published.find("Radio restore failed")==0);radio.bad_restore_sample=false;
  for(int i=0;i<5100;++i){++clock_ms;gw.loop();survey.loop();}assert(!gw.survey_owned()&&status.published=="Gateway mode - restored after error");
  survey.set_plan(863000,865000,50,3,4,10,5,1500,190);survey.start(false);
- for(int i=0;i<7000&&chunks[0].published.find("1234:2:")!=0;++i){++clock_ms;gw.loop();survey.loop();}assert(chunks[0].published.find("1234:2:")==0);survey.stop();assert(!gw.survey_owned());
+ for(int i=0;i<7000&&chunks[0].published.find("1234:2:")!=0;++i){++clock_ms;gw.loop();survey.loop();}assert(chunks[0].published.find("1234:2:")==0&&gw.survey_owned());
+ for(int i=0;i<7000&&chunks[0].published.find("1234:3:")!=0;++i){++clock_ms;gw.loop();survey.loop();}assert(chunks[0].published.find("1234:3:")==0&&gw.survey_owned());survey.stop();assert(!gw.survey_owned());
  // Overlong exclusive scan must abort without publishing an incomplete frame.
  const auto prior_frame=chunks[0].published;
- survey.set_plan(863000,870000,50,3,32,15,10,1500,190);survey.start(true);
- for(int i=0;i<20500;++i){++clock_ms;gw.loop();survey.loop();}
- assert(!gw.survey_owned()&&status.published.find("Single sweep exceeded")==0&&chunks[0].published==prior_frame);
+ survey.set_plan(863000,870000,50,3,32,15,10,1500,190);survey.set_monitor_timeout(30);survey.start(true);
+ for(int i=0;i<30500;++i){++clock_ms;gw.loop();survey.loop();}
+ assert(!gw.survey_owned()&&status.published=="Gateway mode - monitor safety timeout"&&chunks[0].published==prior_frame);
+ // Continuous monitoring retains ownership through multiple frames and exits at the absolute deadline.
+ survey.set_plan(868250,868350,50,3,4,10,5,1500,190);survey.start(false);survey.loop();assert(gw.survey_owned());
+ const auto continuous_tx=gw.radio_tx_count();
+ for(int i=0;i<30500;++i){++clock_ms;gw.loop();survey.loop();}
+ assert(!gw.survey_owned()&&status.published=="Gateway mode - monitor safety timeout"&&gw.radio_tx_count()==continuous_tx&&chunks[0].published!=prior_frame);
+ // The same deadline also bounds a request that never acquires the radio.
+ dio_gpio=true;survey.start(false);
+ for(int i=0;i<30500;++i){++clock_ms;gw.loop();survey.loop();}
+ assert(!gw.survey_owned()&&status.published=="Gateway mode - monitor safety timeout");dio_gpio=false;
+ std::cout<<"PASS: continuous monitor deadline and acquisition timeout; no radio TX during monitor\n";
  // BUSY becoming stuck after a lease starts is bounded; no TX until RX is verified.
  survey.set_plan(868250,868350,50,3,4,10,5,1500,190);survey.start(true);survey.loop();assert(gw.survey_owned());busy_gpio=true;
  for(int i=0;i<80;++i){++clock_ms;gw.loop();survey.loop();}assert(gw.survey_owned()&&status.published.find("Radio restore failed")==0);busy_gpio=false;
@@ -430,11 +442,15 @@ static void test_shared_survey(const Key &key){
  const Phy target{868400,125,8,5,8};assert(linked.request_profile(target));step(linked,node,gr,nr,16000,key);assert(linked.active_phy()==target&&linked.radio_associated());
  lora_gateway_survey::GatewaySurvey live;live.set_gateway(&linked);live.set_busy_gpio(13);live.set_dio1_gpio(14);live.set_status(&status);live.set_plan(868250,868350,50,3,4,10,5,1500,190);live.setup();
  live.start(false);for(int i=0;i<2500&&!linked.survey_owned();++i){step(linked,node,gr,nr,10,key);live.loop();}
- assert(linked.survey_owned());const auto saved=nvs_values["lap_channel/preferred"];const auto tx_before=command_tx;linked.ping();live.loop();
- for(int i=0;i<1000&&linked.state().command_status.find("Confirmed")!=0;++i){step(linked,node,gr,nr,10,key);live.loop();}
- live.stop();assert(!linked.survey_owned()&&linked.radio_associated()&&linked.active_phy()==target&&nvs_values["lap_channel/preferred"]==saved&&command_tx>tx_before&&linked.state().command_status.find("Confirmed")==0);
- std::cout<<"PASS: live associated node command preempts hybrid scan, committed PHY and NVS preserved\n";
- std::cout<<"PASS: actual shared survey scheduler, exclusive lease, DIO gating, no TX, sweep chunks, migration/power guard, error restoration and hybrid slices\n";
+ assert(linked.survey_owned());const auto saved=nvs_values["lap_channel/preferred"];const auto tx_before=command_tx;const auto rf_before=linked.radio_tx_count();const auto budget_before=linked.airtime_status(clock_ms);linked.ping();live.loop();
+ assert(linked.state().command_status=="Radio in monitor mode; retry after Stop");
+ node.force_snapshot();
+ for(int i=0;i<300;++i){step(linked,node,gr,nr,10,key);live.loop();}
+ assert(linked.survey_owned()&&command_tx==tx_before&&linked.radio_tx_count()==rf_before&&linked.airtime_status(clock_ms)==budget_before);
+ live.stop();assert(!linked.survey_owned()&&linked.active_phy()==target&&nvs_values["lap_channel/preferred"]==saved);
+ step(linked,node,gr,nr,30000,key);assert(linked.radio_associated());linked.ping();step(linked,node,gr,nr,10000,key);assert(command_tx>tx_before&&linked.state().command_status.find("Confirmed")==0);
+ std::cout<<"PASS: continuous monitor rejects commands, zero gateway TX and airtime, restore committed PHY/NVS and live Ping after Stop\n";
+ std::cout<<"PASS: actual shared survey scheduler, exclusive lease, DIO gating, no TX, sweep chunks, migration/power guard, error restoration and continuous exclusive sweeps\n";
 #endif
 }
 int main(){

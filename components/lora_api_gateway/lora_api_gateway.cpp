@@ -487,6 +487,8 @@ void LoraApiGateway::queue_command(const protocol::Message &m,unsigned slot){
   if(m.type==62&&n.immediate&&key==entity_key("proxy_ping"))op=Operation::Ping;
   if(m.type==62&&n.immediate&&n.airtime&&n.lab_override_allowed){if(key==entity_key("proxy_lab_enable")){op=Operation::AirtimeOverride;value=1;}else if(key==entity_key("proxy_lab_disable")){op=Operation::AirtimeOverride;value=0;}}
   if(op==Operation::None)return;
+  // Monitor ownership is exclusive: reject rather than queue a stale command.
+  if(survey_owned_){n.status("Radio in monitor mode; retry after Stop");n.power.dirty=true;n.interval.dirty=true;return;}
   if(value<-3||value>600||std::floor(value)!=value||!valid_operation(op,int32_t(value))||(op==Operation::Power&&value>n.max_power)){n.status("Invalid command");n.power.dirty=true;n.interval.dirty=true;return;}
   if(n.immediate){
     // FIFO, bounded; never replace an in-flight authenticated command.
@@ -611,7 +613,7 @@ void LoraApiGateway::pump_command(uint32_t now){
   ++peer().command_attempts;n.status("Awaiting immediate confirmation");
   ++tx_started_;tx_kind_=TxKind::Command;tx_peer_=selected_;tx_seq_=peer().command_header.seq;finish_tx();
 }
-void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.5.2-alpha2: virtual TCP %u, dynamic registry (up to 8 nodes), mDNS %s; duty budget %u ms/h",base_port_,mdns_discovery_?"enabled":"disabled",unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime and snapshot watermark",lora_api_wire::RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s; strict association %s",discovery_enabled_?"enabled":"disabled",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str(),(require_association_||scan_discovery_)?"yes":"no");}
+void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.5.2-alpha3: virtual TCP %u, dynamic registry (up to 8 nodes), mDNS %s; duty budget %u ms/h",base_port_,mdns_discovery_?"enabled":"disabled",unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime and snapshot watermark",lora_api_wire::RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s; strict association %s",discovery_enabled_?"enabled":"disabled",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str(),(require_association_||scan_discovery_)?"yes":"no");}
 void LoraApiGateway::close_node(unsigned node){for(auto &c:clients_)if(c->index==node)c->dead=true;}
 // Cooperative ESPHome loop: LAN clients, then radio scheduling and dirty-state fan-out.
 // Native async is used when available; the legacy driver still blocks during airtime.

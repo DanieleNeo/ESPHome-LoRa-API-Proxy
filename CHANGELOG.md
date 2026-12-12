@@ -1,3 +1,9 @@
+# 0.5.2-alpha3 — Exclusive passive monitor
+
+- Replace shared Hybrid scheduling with continuous exclusive receive-only monitoring, retaining a one-shot sweep option. The gateway retains the lease during inter-sweep delays; Stop, completion (one-shot), safety deadline or errors restore the full operating PHY. Default deadline 300 s, configurable 30–1800 s, includes waiting for acquisition. No gateway LoRa transmission or airtime reservation while the radio is owned by Monitor. Reject remote commands rather than replaying them after Stop. Native Wi-Fi/API/OTA remain configured.
+- Preserve the existing entity IDs, radio policy, wire format, NVS and standalone scanner. Update card label and RSSI axis; gateway-only rebuild from alpha2. Node-side coordinated silence and the protocol-aware one-shot Site Survey are planned, not implemented. Remote nodes may continue transmitting; their individual airtime is not bypassed.
+- User reported shared alpha2 scanning works in Home Assistant. Alpha3 host and simulated radio tests are not target/RF qualification. See `docs/monitor-mode-052-alpha3.md`.
+
 # 0.5.2-alpha2 — Shared gateway spectrum survey
 
 - Optional legacy SX126x receive-only scanner with shared radio leases, Hybrid and bounded Single sweep, explicit start/stop, transport priority and verified RX restoration. Failed restoration inhibits radio scheduling and retries; native LAN API/OTA remain configured. No protocol/policy/NVS changes. No tracker rebuild from alpha1-fix1.

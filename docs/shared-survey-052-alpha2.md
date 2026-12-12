@@ -1,5 +1,7 @@
 # 0.5.2-alpha2 — Shared gateway spectrum survey
 
+Historical release: alpha3 supersedes Hybrid with exclusive Monitor mode. See [current guide](monitor-mode-052-alpha3.md).
+
 ## Scope and upgrade
 
 The optional `lora_gateway_survey` component uses the existing gateway SX126x and ESP32. No extra board, RF device, SPI client, or RF pin configuration is required. The independent `lora_survey` probe remains supported. The shared path is experimental and supported only on the legacy synchronous SX126x backend (the deployment's ESPHome 2026.11.3). The future async driver is deliberately disabled for shared scanning; its normal gateway transport is unchanged. No OTA, Wi-Fi, API encryption, radio keys, wire format, policy or NVS changes. The node stays at alpha1-fix1; updating it is unnecessary if already on that release. A gateway previously running RC6 or earlier must first have a compatible alpha1-fix1 node, since alpha1 extended radio receipts.

@@ -10,8 +10,8 @@ console.log('PASS: coherent chunk parsing, dBm conversion, rejects missing/mixed
 
 const config={entities:Array.from({length:6},(_,i)=>'sensor.chunk_'+i),status:'sensor.status',start:'button.start',single:'button.single',stop:'button.stop'};
 const card=new Card();card.setConfig(config);let calls=[];
-card.hass={states:{'sensor.status':{state:'Hybrid - gateway interval; 8/141 bins'}},callService(...args){calls.push(args);}};
-assert(card.q('status').textContent.includes('8/141 bins')&&!card.q('single').hidden&&card.q('start').textContent==='Start hybrid');
+card.hass={states:{'sensor.status':{state:'Monitor - spectrum; 8/141 bins; 280 s remaining'}},callService(...args){calls.push(args);}};
+assert(card.q('status').textContent.includes('8/141 bins')&&!card.q('single').hidden&&card.q('start').textContent==='Start monitor');
 card.q('start').onclick();card.q('single').onclick();card.q('stop').onclick();
 assert.deepStrictEqual(calls.map(x=>x[2].entity_id),['button.start','button.single','button.stop']);
 const standalone=new Card();standalone.setConfig({...config,single:undefined});assert(standalone.q('single').hidden);

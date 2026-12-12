@@ -1,6 +1,6 @@
-# ESPHome LoRa API Proxy — 0.5.2-alpha2
+# ESPHome LoRa API Proxy — 0.5.2-alpha3
 
-Alpha2 adds optional shared gateway spectrum survey on the existing legacy SX126x. Start Hybrid for bounded slices, Single sweep for a bounded exclusive measurement, Stop to return to the gateway. No additional hardware or node firmware update from alpha1-fix1. See [shared survey installation and limitations](docs/shared-survey-052-alpha2.md).
+Alpha3 replaces Hybrid slices with exclusive, continuous RX-only Monitor mode on the shared gateway SX126x. Start monitor until Stop or safety timeout (default 300 s); Single sweep returns automatically. The gateway makes no LoRa transmissions during Monitor. Uncoordinated remote nodes can still transmit and retry; their airtime remains subject to their own policy. No node firmware update from alpha1-fix1. See [Monitor mode](docs/monitor-mode-052-alpha3.md).
 
 FIX1 corrects an Xtensa compilation error in the durable airtime checkpoint; no protocol, policy, NVS or YAML changes. Rebuild gateway and tracker. Run `python tests/test_airtime_portability.py` for the mixed unsigned-type regression.
 
