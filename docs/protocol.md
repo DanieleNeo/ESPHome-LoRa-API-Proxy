@@ -31,3 +31,7 @@ No wire-format change from 0.4.1. See [transport consolidation](transport-042.md
 ## 0.5.0 discovery and association
 
 Header versions 3 (discovery) and 4 (session-bound telemetry) reuse the 18-byte header. Associated control frames keep version 2 but use independent session keys. See [radio-discovery-050.md](radio-discovery-050.md) for wire layout, key derivation, admission and recovery. The legacy v1/v2 path remains available only when allowed by gateway configuration.
+
+## 0.5.1-rc2 multi-node extension
+
+No wire format change. The gateway routes by full MAC and uses independent session, replay and reassembly state. A single shared gateway epoch/sequence and physical airtime budget are retained. The stable virtual API ports default to 6054–6061, with four sessions per peer and sixteen total. See [RC2 architecture](multi-node-051-rc2.md). The earlier single-node API description above is historical.

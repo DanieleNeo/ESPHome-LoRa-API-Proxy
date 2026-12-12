@@ -32,7 +32,7 @@ void LoraRadio::setup(){
   if(gateway_)candidate_channel_=gateway_->preferred_channel();
   publish_controls();
 }
-void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.5.1-rc1-fix1: %s; %s",active_profile().c_str(),status().c_str());}
+void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.5.1-rc2: %s; %s",active_profile().c_str(),status().c_str());}
 void LoraRadio::stage(Profile p){if(!ready_)return;if(!p.valid(cap_)){error_="Invalid bootstrap profile or TX limit; change rejected";return;}desired_=p;saved_=false;error_.clear();}
 void LoraRadio::stage_frequency(float x){if(!std::isfinite(x)||x<868.09f||x>868.51f)return;auto p=desired_;p.frequency_khz=uint32_t(std::lround(x*1000));stage(p);}
 void LoraRadio::stage_bandwidth(float x){if(x!=125&&x!=250)return;auto p=desired_;p.bandwidth_khz=uint16_t(x);stage(p);}
@@ -85,8 +85,25 @@ void LoraRadio::control(unsigned index,float value){
   publish_controls();
 }
 void LoraRadio::choose_channel(size_t index){
-  if(gateway_&&gateway_->migrating()){publish_controls();return;}
-  for(auto f:lora_api_wire::OPERATING_CHANNELS){if(!lora_api_wire::channel_allowed(f,channel_mask_))continue;if(index==0){candidate_channel_=f;publish_controls();return;}--index;}
+  // Only an explicit Select control action initiates migration. Publishing the
+  // state during setup, recovery or a completed transaction never calls control().
+  // Do not queue another frequency change while a transaction is in progress.
+  if(!gateway_ || gateway_->migrating()){publish_controls();return;}
+  for(auto f:lora_api_wire::OPERATING_CHANNELS){
+    if(!lora_api_wire::channel_allowed(f,channel_mask_))continue;
+    if(index--!=0)continue;
+    // Selecting the current operating channel is a no-op (no TX or NVS write).
+    if(f==gateway_->active_channel()){
+      candidate_channel_=f;publish_controls();return;
+    }
+    candidate_channel_=f;
+    // The gateway remains the sole owner of the coordinated migration. If it
+    // rejects the request (offline node, busy queue, etc.), restore the UI.
+    if(!gateway_->request_channel(f))candidate_channel_=gateway_->active_channel();
+    last_migrating_=gateway_->migrating();
+    publish_controls();return;
+  }
+  publish_controls();
 }
 void LoraRadio::loop(){
   auto now=millis();if(uint32_t(now-last_publish_)<250)return;last_publish_=now;

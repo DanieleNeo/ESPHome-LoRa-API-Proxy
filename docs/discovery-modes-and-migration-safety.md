@@ -29,9 +29,9 @@ discovery_mode: SCAN
 
 Upgrade both devices on default RENDEZVOUS before enabling SCAN on both. Retain the shared credentials and NVS. A mode mismatch deliberately prevents association; ensure USB access to the node before switching. The radio remains half-duplex in either mode.
 
-## Multi-node requirement (next architectural gate, NOT implemented by FIX1)
+## Multi-node requirement (historical FIX1 design; unanimous migration still pending)
 
-The current gateway holds exactly one `protocol::Node`, one active/candidate association, one snapshot watermark and a single command/ACK/assembly slot. Merely increasing the array size does not support multiple devices. The next refactor must introduce a persistent membership registry keyed by full MAC, a node-specific session, replay state, descriptor, reassembly, logical API listener, command state, and independent diagnostics. The physical transmitter, local regulatory/airtime policy and channel scheduler remain shared. Provisioning limits must be explicit, not unbounded allocations on an ESP32.
+FIX1 held exactly one `protocol::Node`, one active/candidate association, one snapshot watermark and a single command/ACK/assembly slot. Merely increasing the array size does not support multiple devices. RC2 introduces a persistent membership registry keyed by full MAC, a node-specific session, replay state, descriptor, reassembly, logical API listener, command state, and independent diagnostics. The physical transmitter, local regulatory/airtime policy and channel scheduler remain shared. Provisioning limits must be explicit, not unbounded allocations on an ESP32.
 
 Network-wide RF configuration is a transaction spanning **every enrolled member**, including temporarily offline nodes. Freeze the membership set for a transaction, and serialize membership changes with migrations. No silent omission of unavailable nodes, no quorum/majority shortcut. If a node cannot prepare, rejects, has incompatible local policy or is offline, abort without changing the operating profile. Administrative removal of a node must be explicit, distinct from migration. The existing per-node power controls remain independent.
 
@@ -43,7 +43,7 @@ Proposed transaction states:
 4. FINALIZE: only after every member verifies, persist the confirmed profile and transaction generation. A final message can be lost; use durable transaction state and idempotent finalization/recovery, not an assumption of instantaneous distributed atomicity.
 5. ABORT/RECOVER: return to last verified profile using the configured discovery mechanism. Do not silently drop members; report the missing/rejecting MACs and reasons. A powered-down participant must be able to recover on boot.
 
-A single-radio network cannot guarantee atomic simultaneous commit under arbitrary RF loss or power failure. The target is safe bounded rollback/reconciliation, not an impossible guarantee of no transient split. Gate SF/BW/CR/preamble changes on this multi-node transaction implementation; include a simulation with at least three independently identified nodes, offline member, rejection, lost prepare/commit/verify/finalize, reboot during each phase, and no cross-node ACK or state leakage. The current single-node firmware must not be presented as supporting this contract.
+A single-radio network cannot guarantee atomic simultaneous commit under arbitrary RF loss or power failure. The target is safe bounded rollback/reconciliation, not an impossible guarantee of no transient split. Gate SF/BW/CR/preamble changes on this multi-node transaction implementation; include a simulation with at least three independently identified nodes, offline member, rejection, lost prepare/commit/verify/finalize, reboot during each phase, and no cross-node ACK or state leakage. RC2 blocks all multi-member frequency changes and must not be presented as supporting the full transaction contract. See [RC2 limitations](multi-node-051-rc2.md).
 
 ## Qualification
 

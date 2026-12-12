@@ -16,7 +16,7 @@
 namespace esphome::lora_api_gateway {
 using namespace protocol;
 static const char *const TAG="lora_api_gateway";
-constexpr size_t MAX_CLIENTS=4, MAX_RX=4096, MAX_TX=8192, MAX_FRAME=2048;
+constexpr size_t MAX_CLIENTS=16, MAX_RX=4096, MAX_TX=8192, MAX_FRAME=2048;
 static bool nonblock(int fd) {int f=::fcntl(fd,F_GETFL,0);return f>=0&&::fcntl(fd,F_SETFL,f|O_NONBLOCK)==0;}
 static bool retryable(){return errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR;}
 // One non-blocking TCP/Noise session. The virtual ESPHome API terminates here, not on LoRa.
@@ -63,7 +63,7 @@ class Client {
           NoiseBuffer nb;noise_buffer_init(nb);noise_buffer_set_inout(nb,b.data(),b.size(),b.size());
           if(b.size()<20||noise_cipherstate_decrypt(recv_cipher,&nb)!=0){dead=true;break;}b.resize(nb.size);
           Message m;if(!decode_inner(b,m)){dead=true;break;}auto result=dispatch(n,state,m);
-          if(!result.valid){dead=true;break;}if(n.bidirectional && (m.type==51||m.type==62))gateway.queue_command(m);send_messages(result.replies);
+          if(!result.valid){dead=true;break;}if(n.bidirectional && (m.type==51||m.type==62))gateway.queue_command(m,index);send_messages(result.replies);
           if(state.closing)closing=true;
         }
         last_rx=now;
@@ -81,22 +81,57 @@ class Client {
   noise::NoiseResponderHandshake handshake;
   NoiseCipherState *send_cipher=nullptr,*recv_cipher=nullptr;
 };
-LoraApiGateway::LoraApiGateway()=default;
+LoraApiGateway::LoraApiGateway(){listeners_.fill(-1);}
 LoraApiGateway::~LoraApiGateway(){clients_.clear();for(int fd:listeners_)if(fd>=0)::close(fd);}
-// The physical ESPHome API remains on 6053; this listener serves the virtual node only.
+// Physical ESPHome API remains on 6053. Each enrolled peer has its own TCP listener.
 void LoraApiGateway::setup(){
   if(std::all_of(key_.begin(),key_.end(),[](uint8_t v){return v==0;})){mark_failed();return;}context_.set_psk(key_.data());
-  if(!replay_.restore()||!budget_.restore("lap_gw_air",millis())){ESP_LOGE(TAG,"Cannot restore durable radio state");mark_failed();return;}
+  if(!restore_peers()||!budget_.restore("lap_gw_air",millis())){ESP_LOGE(TAG,"Cannot restore durable radio state");mark_failed();return;}
   ESP_LOGI(TAG,"Restored airtime debt: %u ms",unsigned(budget_.used));
-  auto &n=nodes_[0];n.port=base_port_;n.timeout_ms=420000;
-  int fd=::socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);int one=1;
-  sockaddr_in addr{};addr.sin_family=AF_INET;addr.sin_port=htons(n.port);addr.sin_addr.s_addr=htonl(INADDR_ANY);
-  if(fd<0||!nonblock(fd)||::setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&one,sizeof(one))<0||::bind(fd,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))<0||::listen(fd,3)<0){if(fd>=0)::close(fd);ESP_LOGE(TAG,"Cannot listen on %u",n.port);mark_failed();return;}
+  // Keep the original API port for the first enrolled peer; reserve stable slots thereafter.
+  if(!ensure_listener(0)){mark_failed();return;}
+  for(unsigned i=1;i<MAX_NODES;++i)if(peers_[i].replay.bound()&&!ensure_listener(i)){mark_failed();return;}
   if(radio_&&radio_->is_ready()&&esp_read_mac(gateway_mac_.data(),ESP_MAC_WIFI_STA)==ESP_OK&&lora_api_wire::reserve_epoch("lap_gateway",gateway_epoch_)&&lora_api_wire::control_key(radio_key_,gateway_mac_,true,down_key_))control_ready_=true;
   if(radio_&&!control_ready_)ESP_LOGE(TAG,"Control unavailable: cannot reserve gateway epoch/key");
   restore_channel_preference();
-  init_controls(n);
-  listeners_[0]=fd;ESP_LOGI(TAG,"Waiting for authenticated LoRa node on TCP %u",n.port);
+  ESP_LOGI(TAG,"Waiting for authenticated LoRa nodes, base TCP %u",base_port_);
+}
+bool LoraApiGateway::restore_peers(){
+  if(base_port_>65535u-(MAX_NODES-1))return false;
+  for(unsigned i=0;i<MAX_NODES;++i){
+    if(!peers_[i].replay.restore(i))return false;
+    for(unsigned j=0;j<i;++j)if(peers_[i].replay.bound()&&peers_[j].replay.matches(peers_[i].replay.mac()))return false;
+    nodes_[i].port=base_port_+i;nodes_[i].timeout_ms=420000;init_controls(nodes_[i]);
+  }
+  return true;
+}
+bool LoraApiGateway::ensure_listener(unsigned slot){
+  if(listeners_[slot]>=0)return true;
+  auto &n=nodes_[slot];int fd=::socket(AF_INET,SOCK_STREAM,IPPROTO_TCP),one=1;
+  sockaddr_in addr{};addr.sin_family=AF_INET;addr.sin_port=htons(n.port);addr.sin_addr.s_addr=htonl(INADDR_ANY);
+  if(fd<0||!nonblock(fd)||::setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&one,sizeof(one))<0||::bind(fd,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))<0||::listen(fd,3)<0){if(fd>=0)::close(fd);ESP_LOGE(TAG,"Cannot listen on %u",n.port);return false;}
+  listeners_[slot]=fd;return true;
+}
+int LoraApiGateway::find_peer(const lora_api_wire::Mac &mac)const{
+  for(unsigned i=0;i<MAX_NODES;++i){const auto &p=peers_[i];if(p.replay.matches(mac)||(p.candidate.valid&&p.candidate.request.mac==mac))return i;}return -1;
+}
+int LoraApiGateway::free_peer(uint32_t now)const{
+  for(unsigned i=0;i<MAX_NODES;++i){const auto &p=peers_[i];if(!p.replay.bound()&&(!p.candidate.valid||uint32_t(now-p.offer_created)>10000u))return i;}return -1;
+}
+// The first confirmed join need not be slot zero if candidates overlap.
+unsigned LoraApiGateway::sole_slot()const{
+  for(unsigned i=0;i<MAX_NODES;++i)if(peers_[i].replay.bound())return i;
+  return 0;
+}
+bool LoraApiGateway::radio_associated(unsigned i)const{const auto &p=peers_[i];return p.association.valid&&nodes_[i].online&&p.snapshot_header.version==lora_api_wire::ASSOCIATED_VERSION;}
+bool LoraApiGateway::radio_idle()const{
+  if(tx_.busy()||rx_guard_active_)return false;
+  for(const auto &p:peers_)if(p.response_pending||p.offer_pending||!p.commands.empty()||!p.command_packet.empty()||(p.assembly.bound&&!p.assembly.finished&&uint32_t(millis()-p.assembly.last)<10000u))return false;
+  return true;
+}
+bool LoraApiGateway::can_schedule_command()const{
+  for(const auto &p:peers_)if(p.response_pending||p.offer_pending||(p.assembly.bound&&!p.assembly.finished&&uint32_t(millis()-p.assembly.last)<10000u))return false;
+  return true;
 }
 // Receive path: parse, authenticate, reassemble, validate schema, publish cached state.
 // Radio operations are scheduled later in loop(), outside the packet callback.
@@ -107,56 +142,74 @@ void LoraApiGateway::receive_packet(const std::vector<uint8_t>&packet,float rssi
   Header h; lora_api_wire::Bytes plain,joined;
   if(!parse_header(packet,h))return;
   uint32_t now=millis();
-  if(h.version==CONTROL_VERSION){receive_receipt(packet,now);return;}
+  if(h.version==CONTROL_VERSION){int slot=find_peer(h.mac);if(slot>=0){selected_=unsigned(slot);receive_receipt(packet,now);}return;}
   if(h.version==DISCOVERY_VERSION){receive_join(packet,now);return;}
   if(discovery_window_)return;
   if(channel_switch_ready_)return;
-  if(h.version==ASSOCIATED_VERSION){if(!association_.node_matches(h)||!unseal(association_.data,packet,h,plain))return;}
-  else if(h.version!=1||require_association_||scan_discovery_||association_.valid||!unseal(radio_key_,packet,h,plain))return;
+  int slot=find_peer(h.mac);
+  // Unknown legacy peers cannot expand an authenticated network. Preserve the original migration path only for the first legacy peer.
+  if(slot<0){if(h.version!=1||registered_nodes()!=0||require_association_||scan_discovery_)return;for(const auto &p:peers_)if(p.candidate.valid)return;slot=free_peer(now);if(slot<0)return;}
+  selected_=unsigned(slot);
+  if(h.version==ASSOCIATED_VERSION){if(!peer().association.node_matches(h)||!unseal(peer().association.data,packet,h,plain))return;}
+  else if(h.version!=1||selected_!=0||registered_nodes()>1||require_association_||scan_discovery_||peer().association.valid||!unseal(radio_key_,packet,h,plain))return;
   // Duplicate final fragment of an already accepted snapshot: repeat the identical sealed response.
-  if(control_ready_&&h.version==snapshot_header_.version&&h.index+1==h.count&&same_message(h,snapshot_header_)&&!response_packet_.empty()&&uint32_t(now-nodes_[0].last_rx)<30000u){
-    if(!response_confirmed_&&attempts_<5){response_pending_=true;response_due_=now+250;}return;
+  if(control_ready_&&h.version==peer().snapshot_header.version&&h.index+1==h.count&&same_message(h,peer().snapshot_header)&&!peer().response_packet.empty()&&uint32_t(now-nodes_[selected_].last_rx)<30000u){
+    if(!peer().response_confirmed&&peer().attempts<5){peer().response_pending=true;peer().response_due=now+250;}return;
   }
-  if(!replay_.allows(h)||!assembly_.accept(h,plain,now,joined))return;
+  if(!peer().replay.allows(h)||!peer().assembly.accept(h,plain,now,joined))return;
   Snapshot snap;bool modern=false;
-  if(is_compact(joined)){if(h.mac!=snapshot_header_.mac||h.boot!=snapshot_header_.boot||!decode_values(joined,descriptor_,snap)){ESP_LOGD(TAG,"Compact update without matching descriptor; waiting for full snapshot");return;}modern=true;}
+  if(is_compact(joined)){if(h.mac!=peer().snapshot_header.mac||h.boot!=peer().snapshot_header.boot||!decode_values(joined,peer().descriptor,snap)){ESP_LOGD(TAG,"Compact update without matching descriptor; waiting for full snapshot");return;}modern=true;}
   else if(!decode_snapshot(joined,snap,modern))return;
   modern=modern&&control_ready_;
-  auto &n=nodes_[0];std::vector<Entity> proposed;std::set<uint32_t> keys;
+  for(unsigned i=0;i<MAX_NODES;++i)if(i!=selected_&&!nodes_[i].name.empty()&&nodes_[i].name==snap.name){ESP_LOGW(TAG,"Duplicate node hostname rejected: %s",snap.name.c_str());return;}
+  auto &n=nodes_[selected_];std::vector<Entity> proposed;std::set<uint32_t> keys;
   for(const auto &f:snap.fields){Entity e;e.id=f.id;e.name=f.name;e.unit=f.unit;e.device_class=f.cls;e.key=entity_key(f.id);e.decimals=f.decimals;e.timeout_ms=n.timeout_ms;if(!e.key||!keys.insert(e.key).second)return;proposed.push_back(std::move(e));}
   if(modern){for(const char *id:{"proxy_tx_power","proxy_tx_interval","proxy_request_snapshot","proxy_command_status","proxy_ping","proxy_command_rtt"})if(!keys.insert(entity_key(id)).second){ESP_LOGW(TAG,"Reserved control ID collision");return;}}
   append_link_diagnostics(proposed,keys,modern);
-  if(!replay_.commit(h)){ESP_LOGE(TAG,"Cannot commit snapshot replay watermark; state rejected");return;}
+  if(!ensure_listener(selected_)||!peer().replay.commit(h)){ESP_LOGE(TAG,"Cannot commit snapshot replay watermark; state rejected");return;}
   // Reconnect only when the advertised entity schema changes; keep entity IDs stable.
   bool schema=n.bidirectional!=modern||n.name!=snap.name||n.friendly!=snap.friendly||n.sensors.size()!=proposed.size();
   if(!schema)for(size_t i=0;i<proposed.size();i++){auto &a=n.sensors[i];auto &b=proposed[i];if(a.id!=b.id||a.name!=b.name||a.unit!=b.unit||a.device_class!=b.device_class||a.decimals!=b.decimals||a.diagnostic!=b.diagnostic){schema=true;break;}}
-  if(schema){close_node(0);n.bidirectional=modern;n.sensors=std::move(proposed);n.name=snap.name;n.friendly=snap.friendly;
+  if(schema){close_node(selected_);n.bidirectional=modern;n.sensors=std::move(proposed);n.name=snap.name;n.friendly=snap.friendly;
     char compact[13],pretty[18];const auto &b=h.mac;
     std::snprintf(compact,sizeof(compact),"%02x%02x%02x%02x%02x%02x",b[0],b[1],b[2],b[3],b[4],b[5]);
     std::snprintf(pretty,sizeof(pretty),"%02X:%02X:%02X:%02X:%02X:%02X",b[0],b[1],b[2],b[3],b[4],b[5]);n.mac=pretty;n.compact_mac=compact;
-    ESP_LOGI(TAG,"Discovered %s MAC=%s %u entities",n.name.c_str(),n.mac.c_str(),unsigned(n.sensors.size()));}
+    ESP_LOGI(TAG,"Discovered %s MAC=%s %u entities, slot %u TCP %u",n.name.c_str(),n.mac.c_str(),unsigned(n.sensors.size()),selected_,unsigned(n.port));}
   for(size_t i=0;i<snap.fields.size();i++)n.receive(i,snap.fields[i].value,now);
   n.receive(snap.fields.size(),rssi,now);n.receive(snap.fields.size()+1,snr,now);
   if(modern){
-    if(snapshot_header_.boot!=h.boot){clear_commands();receipt_state_seq_=0;n.command_rtt.received=false;n.command_rtt.dirty=true;if(n.immediate)close_node(0);n.immediate=false;n.max_power=10;n.hardware_max=10;n.radio_profile=0;n.power.received=false;n.interval.received=false;n.power.dirty=true;n.interval.dirty=true;queued_=Operation::None;n.status("Idle (new node session)");}
-    if(!is_compact(joined))descriptor_=snap;
+    if(peer().snapshot_header.boot!=h.boot){clear_commands();peer().receipt_state_seq=0;n.command_rtt.received=false;n.command_rtt.dirty=true;if(n.immediate)close_node(selected_);n.immediate=false;n.max_power=10;n.hardware_max=10;n.radio_profile=0;n.power.received=false;n.interval.received=false;n.power.dirty=true;n.interval.dirty=true;peer().queued=Operation::None;n.status("Idle (new node session)");}
+    if(!is_compact(joined))peer().descriptor=snap;
     for(auto &e:n.sensors)e.timeout_ms=n.timeout_ms;
-    snapshot_header_=h;prepare_response(h,now);
-  }else{clear_commands();n.immediate=false;n.max_power=10;n.hardware_max=10;n.radio_profile=0;response_packet_.clear();response_pending_=false;queued_=inflight_=Operation::None;descriptor_={};}
-  rssi_=rssi;snr_=snr;ESP_LOGD(TAG,"Accepted snapshot %u RSSI %.1f SNR %.1f",unsigned(h.seq),rssi,snr);
+    peer().snapshot_header=h;prepare_response(h,now);
+  }else{clear_commands();n.immediate=false;n.max_power=10;n.hardware_max=10;n.radio_profile=0;peer().response_packet.clear();peer().response_pending=false;peer().queued=peer().inflight=Operation::None;peer().descriptor={};}
+  peer().rssi=rssi;peer().snr=snr;ESP_LOGD(TAG,"Accepted snapshot %u RSSI %.1f SNR %.1f; slot %u (%s)",unsigned(h.seq),rssi,snr,selected_,n.name.c_str());
 }
 // Only a fresh, session-key authenticated confirmation activates an association.
 // A replayed request may solicit an offer, but cannot enroll without knowing the
 // new gateway challenge. Keep the candidate separate from the active session.
 void LoraApiGateway::receive_join(const lora_api_wire::Bytes &packet,uint32_t now){
  using namespace lora_api_wire;
- if(!discovery_enabled_||!control_ready_||(!scan_discovery_&&!discovery_window_&&active_channel_!=BOOTSTRAP_KHZ)||channel_trial_)return;
+ if(!discovery_enabled_||!control_ready_||(!scan_discovery_&&!discovery_window_&&active_channel_!=BOOTSTRAP_KHZ)||migrating())return;
  Header h;Key k; lora_api_wire::Bytes raw;JoinMessage m;
- if(!parse_header(packet,h)||h.version!=DISCOVERY_VERSION||h.count!=1||!replay_.can_pair(h))return;
- if(association_.valid&&(h.mac!=association_.request.mac||h.boot<association_.request.boot))return;
- if(candidate_.valid&&uint32_t(now-offer_created_)<=10000u&&candidate_.node_matches(h)&&
-    unseal(candidate_.up,packet,h,raw)&&decode_join(raw,m)&&m.kind==JoinKind::Confirm&&
-    m.network==network_&&m.scan==scan_discovery_&&m.profile.frequency==(scan_discovery_?active_channel_*1000u:868300000u)&&refers_to(m,candidate_.offer)&&h.seq>candidate_.request.seq){
+ if(!parse_header(packet,h)||h.version!=DISCOVERY_VERSION||h.count!=1)return;
+ int slot=find_peer(h.mac);
+ if(slot<0){
+   if(!discovery_key(radio_key_,h.mac,false,k)||!unseal(k,packet,h,raw)||!decode_join(raw,m)||m.kind!=JoinKind::Request||m.network!=network_||m.scan!=scan_discovery_||m.profile.frequency!=(scan_discovery_?active_channel_*1000u:868300000u))return;
+   // RC2 does not yet have a multi-node profile transaction. Admit new peers
+   // at bootstrap (or on the operating SCAN channel), never move an existing network for a new join.
+   if(registered_nodes()&&peers_[0].replay.bound()&&nodes_[0].online&&!radio_associated(0))return;
+   if(migrating()||(!scan_discovery_&&active_channel_!=BOOTSTRAP_KHZ&&registered_nodes()))return;
+   slot=free_peer(now);if(slot<0){ESP_LOGW(TAG,"Node registry full");return;}
+   peers_[slot].candidate={};peers_[slot].offer_pending=false;
+ }
+ selected_=unsigned(slot);
+ if(!peer().replay.can_pair(h))return;
+ if(discovery_window_&&registered_nodes()>1)return;
+ if(peer().association.valid&&(h.mac!=peer().association.request.mac||h.boot<peer().association.request.boot))return;
+ if(peer().candidate.valid&&uint32_t(now-peer().offer_created)<=10000u&&peer().candidate.node_matches(h)&&
+    unseal(peer().candidate.up,packet,h,raw)&&decode_join(raw,m)&&m.kind==JoinKind::Confirm&&
+    m.network==network_&&m.scan==scan_discovery_&&m.profile.frequency==(scan_discovery_?active_channel_*1000u:868300000u)&&refers_to(m,peer().candidate.offer)&&h.seq>peer().candidate.request.seq){
   // Only a completed authenticated join, not a replayed request, can move
   // the single-node network back to rendezvous from a discovery window.
   if(discovery_window_){
@@ -164,39 +217,40 @@ void LoraApiGateway::receive_join(const lora_api_wire::Bytes &packet,uint32_t no
     auto_apply_pending_=preferred_channel_!=BOOTSTRAP_KHZ;
     migration_status_="Node rejoined on bootstrap";
   }
-  association_=candidate_;candidate_={};offer_pending_=false;
-  clear_commands();response_pending_=false;response_packet_.clear();inflight_=queued_=Operation::None;
-  auto &n=nodes_[0];n.immediate=false;n.power.received=false;n.interval.received=false;n.status("Awaiting associated snapshot");
-  n.online=false;close_node(0);descriptor_={};snapshot_header_={};assembly_={};receipt_state_seq_=0;
-  ESP_LOGI(TAG,"LoRa association confirmed, node epoch %u",unsigned(h.boot));return;
+  if(!ensure_listener(selected_)||!peer().replay.enroll(h)){ESP_LOGE(TAG,"Cannot persist node enrollment");return;}
+  peer().association=peer().candidate;peer().candidate={};peer().offer_pending=false;
+  clear_commands();peer().response_pending=false;peer().response_packet.clear();peer().inflight=peer().queued=Operation::None;
+  auto &n=nodes_[selected_];n.immediate=false;n.power.received=false;n.interval.received=false;n.status("Awaiting associated snapshot");
+  n.online=false;close_node(selected_);peer().descriptor={};peer().snapshot_header={};peer().assembly={};peer().receipt_state_seq=0;
+  ESP_LOGI(TAG,"LoRa association confirmed, node epoch %u; slot %u, TCP %u, registered %u",unsigned(h.boot),selected_,unsigned(nodes_[selected_].port),registered_nodes());return;
  }
  if(!discovery_key(radio_key_,h.mac,false,k)||!unseal(k,packet,h,raw)||!decode_join(raw,m)||
     m.kind!=JoinKind::Request||m.network!=network_||m.scan!=scan_discovery_||m.profile.frequency!=(scan_discovery_?active_channel_*1000u:868300000u))return;
- if(association_.valid&&h.boot==association_.request.boot&&h.seq<=association_.request.seq)return;
- if(candidate_.valid&&uint32_t(now-offer_created_)<=10000u){
+ if(peer().association.valid&&h.boot==peer().association.request.boot&&h.seq<=peer().association.request.seq)return;
+ if(peer().candidate.valid&&uint32_t(now-peer().offer_created)<=10000u){
   // Do not let a competing/replayed request overwrite a live challenge.
-  if(h.mac!=candidate_.request.mac||h.boot<candidate_.request.boot||
-      (h.boot==candidate_.request.boot&&h.seq<candidate_.request.seq))return;
-  if(same_message(h,candidate_.request)){offer_pending_=true;offer_due_=now+250;return;}
+  if(h.mac!=peer().candidate.request.mac||h.boot<peer().candidate.request.boot||
+      (h.boot==peer().candidate.request.boot&&h.seq<peer().candidate.request.seq))return;
+  if(same_message(h,peer().candidate.request)){peer().offer_pending=true;peer().offer_due=now+250;return;}
  }
  if(control_seq_==UINT32_MAX){control_ready_=false;return;}
  Header offer{gateway_mac_,gateway_epoch_,++control_seq_,0,1,DISCOVERY_VERSION};
- if(!candidate_.derive(radio_key_,h,offer,network_))return;
+ if(!peer().candidate.derive(radio_key_,h,offer,network_))return;
  JoinMessage response;response.kind=JoinKind::Offer;response.network=network_;
  response.target=h.mac;response.epoch=h.boot;response.sequence=h.seq;
  response.scan=scan_discovery_;if(response.scan)response.profile.frequency=active_channel_*1000u;raw=encode_join(response);
- offer_packet_.clear();if(!discovery_key(radio_key_,gateway_mac_,true,k)||!seal(k,offer,raw.data(),raw.size(),offer_packet_)){candidate_={};return;}
- offer_created_=now;offer_due_=now+250;offer_pending_=true;
+ peer().offer_packet.clear();if(!discovery_key(radio_key_,gateway_mac_,true,k)||!seal(k,offer,raw.data(),raw.size(),peer().offer_packet)){peer().candidate={};return;}
+ peer().offer_created=now;peer().offer_due=now+250;peer().offer_pending=true;
  ESP_LOGD(TAG,"Authenticated join request; mode %s, channel %u kHz",scan_discovery_?"SCAN":"RENDEZVOUS",unsigned(scan_discovery_?active_channel_:BOOTSTRAP_KHZ));
 }
 void LoraApiGateway::pump_join(uint32_t now){
- if(candidate_.valid&&uint32_t(now-offer_created_)>10000u){candidate_={};offer_pending_=false;}
- if(!offer_pending_||tx_.busy()||int32_t(now-offer_due_)<0||response_pending_||
-    (assembly_.bound&&!assembly_.finished&&uint32_t(now-assembly_.last)<10000u))return;
+ if(peer().candidate.valid&&uint32_t(now-peer().offer_created)>10000u){peer().candidate={};peer().offer_pending=false;}
+ if(!peer().offer_pending||tx_.busy()||int32_t(now-peer().offer_due)<0||peer().response_pending||
+    (peer().assembly.bound&&!peer().assembly.finished&&uint32_t(now-peer().assembly.last)<10000u))return;
  if(!tx_.ready(radio_))return;
- if(!budget_.reserve(now,offer_packet_.size())){offer_pending_=false;return;}
- if(tx_.start(radio_,offer_packet_)){offer_pending_=false;tx_kind_=TxKind::JoinOffer;finish_tx();}
- else offer_due_=now+100;
+ if(!budget_.reserve(now,peer().offer_packet.size())){peer().offer_pending=false;return;}
+ if(tx_.start(radio_,peer().offer_packet)){peer().offer_pending=false;++tx_started_;tx_kind_=TxKind::JoinOffer;tx_peer_=selected_;finish_tx();}
+ else peer().offer_due=now+100;
 }
 void LoraApiGateway::restore_channel_preference(){
  using namespace lora_api_wire;
@@ -225,12 +279,15 @@ bool LoraApiGateway::request_channel(uint32_t khz){
  using namespace lora_api_wire;
  if(!channel_allowed(khz,channel_mask_)){migration_status_="Channel not in qualified plan";return false;}
  if(migrating()){return false;}
- if(discovery_window_&&candidate_.valid){migration_status_="Node joining; retry after association";return false;}
+ if(registered_nodes()>1){migration_status_="Multi-node migration requires unanimous commit (not enabled in RC2)";return false;}
+ selected_=sole_slot();
+ for(const auto &p:peers_)if(p.candidate.valid&&uint32_t(millis()-p.offer_created)<=10000u){migration_status_="Node joining; retry after association";return false;}
+ if(discovery_window_&&peer().candidate.valid){migration_status_="Node joining; retry after association";return false;}
  if(khz==active_channel_){auto_apply_pending_=false;migration_status_=save_channel_preference(khz)?"Channel already active":"Channel active; preference save failed";return true;}
- if(!radio_associated()||!nodes_[0].immediate||!control_ready_){migration_status_="Associated node required";return false;}
- if(!commands_.empty()||!command_packet_.empty()){migration_status_="Command queue busy; retry";return false;}
+ if(!radio_associated(selected_)||!nodes_[selected_].immediate||!control_ready_){migration_status_="Associated node required";return false;}
+ if(!peer().commands.empty()||!peer().command_packet.empty()){migration_status_="Command queue busy; retry";return false;}
  auto_apply_pending_=false;previous_channel_=active_channel_;requested_channel_=khz;channel_deadline_=millis()+MIGRATION_TRIAL_MS;
- commands_.push_back({Operation::Frequency,int32_t(khz),millis()});migration_status_="Preparing channel change";return true;
+ peer().commands.push_back({Operation::Frequency,int32_t(khz),millis()});migration_status_="Preparing channel change";return true;
 }
 // Retune only after an authenticated receipt. The node independently retunes
 // after sending that receipt, then originates a fresh full descriptor.
@@ -238,23 +295,27 @@ bool LoraApiGateway::request_channel(uint32_t khz){
 // operating channel. Both must reauthenticate before accepting data.
 bool LoraApiGateway::pump_channel(uint32_t now){
  using namespace lora_api_wire;
+ selected_=sole_slot();
+ // RC2 deliberately blocks network-wide changes for multiple registered peers.
+ // Do not reset the entire network merely because an individual node is offline.
+ if(registered_nodes()>1)return false;
  if(requested_channel_&&deadline_reached(now,channel_deadline_))channel_recover_=true;
- if(!scan_discovery_&&!requested_channel_&&active_channel_!=BOOTSTRAP_KHZ&&(!nodes_[0].online||uint32_t(now-nodes_[0].last_rx)>nodes_[0].timeout_ms))channel_recover_=true;
+ if(!scan_discovery_&&!requested_channel_&&active_channel_!=BOOTSTRAP_KHZ&&(!nodes_[selected_].online||uint32_t(now-nodes_[selected_].last_rx)>nodes_[selected_].timeout_ms))channel_recover_=true;
  if(channel_recover_){
   if(!tx_.ready(radio_))return true;
   const uint32_t recovery=scan_discovery_?previous_channel_:BOOTSTRAP_KHZ;
   const bool restore_previous=!scan_discovery_&&preferred_channel_!=BOOTSTRAP_KHZ&&requested_channel_!=preferred_channel_;
   if(!tune_channel(radio_,recovery)){migration_status_="Recovery retune failed";return true;}
   active_channel_=recovery;requested_channel_=0;channel_trial_=channel_switch_ready_=channel_recover_=discovery_window_=false;auto_apply_pending_=restore_previous;
-  association_={};candidate_={};offer_pending_=false;clear_commands();response_pending_=false;response_packet_.clear();assembly_={};
-  nodes_[0].online=false;close_node(0);migration_status_=scan_discovery_?"Recovered on previous channel; waiting for node":"Recovered on bootstrap; waiting for node";
+  peer().association={};peer().candidate={};peer().offer_pending=false;clear_commands();peer().response_pending=false;peer().response_packet.clear();peer().assembly={};
+  nodes_[selected_].online=false;close_node(selected_);migration_status_=scan_discovery_?"Recovered on previous channel; waiting for node":"Recovered on bootstrap; waiting for node";
   ESP_LOGW(TAG,"Channel migration/recovery: tuned %u kHz",unsigned(recovery));return true;
  }
  // One radio is shared by the operating and rendezvous channels. Short
  // windows are opportunistic; ACKs, fragments and queued commands take priority.
  if(discovery_window_){
-  if(candidate_.valid&&uint32_t(now-offer_created_)>10000u){candidate_={};offer_pending_=false;}
-  if(!candidate_.valid&&(deadline_reached(now,window_end_)||!commands_.empty())){
+  if(peer().candidate.valid&&uint32_t(now-peer().offer_created)>10000u){peer().candidate={};peer().offer_pending=false;}
+  if(!peer().candidate.valid&&(deadline_reached(now,window_end_)||!peer().commands.empty())){
    if(!tx_.ready(radio_))return true;
    if(!tune_channel(radio_,active_channel_)){channel_recover_=true;return true;}
    discovery_window_=false;next_window_=now+17000;return true;
@@ -262,12 +323,12 @@ bool LoraApiGateway::pump_channel(uint32_t now){
   pump_join(now);return true;
  }
  if(!channel_switch_ready_){
-  if(auto_apply_pending_&&radio_associated()&&nodes_[0].immediate&&response_confirmed_&&!migrating()&&commands_.empty()&&command_packet_.empty()){
+  if(auto_apply_pending_&&radio_associated()&&nodes_[selected_].immediate&&peer().response_confirmed&&!migrating()&&peer().commands.empty()&&peer().command_packet.empty()){
     auto_apply_pending_=false;request_channel(preferred_channel_);
   }
   if(!scan_discovery_&&!migrating()&&active_channel_!=BOOTSTRAP_KHZ&&deadline_reached(now,next_window_)&&
-     !response_pending_&&(response_packet_.empty()||response_confirmed_||deadline_reached(now,response_due_))&&commands_.empty()&&command_packet_.empty()&&
-     (!assembly_.bound||assembly_.finished||uint32_t(now-assembly_.last)>=10000u)&&tx_.ready(radio_)){
+     !peer().response_pending&&(peer().response_packet.empty()||peer().response_confirmed||deadline_reached(now,peer().response_due))&&peer().commands.empty()&&peer().command_packet.empty()&&
+     (!peer().assembly.bound||peer().assembly.finished||uint32_t(now-peer().assembly.last)>=10000u)&&tx_.ready(radio_)){
     if(!tune_channel(radio_,BOOTSTRAP_KHZ)){channel_recover_=true;return true;}
     discovery_window_=true;window_end_=now+2500;return true;
   }
@@ -276,12 +337,14 @@ bool LoraApiGateway::pump_channel(uint32_t now){
  if(!deadline_reached(now,switch_due_)||!tx_.ready(radio_))return true;
  if(!tune_channel(radio_,requested_channel_)){channel_recover_=true;return true;}
  active_channel_=requested_channel_;next_window_=now+17000;channel_switch_ready_=false;channel_trial_=true;channel_deadline_=now+MIGRATION_TRIAL_MS;
- response_pending_=false;response_packet_.clear();assembly_={};migration_status_="Verifying new channel";
+ peer().response_pending=false;peer().response_packet.clear();peer().assembly={};migration_status_="Verifying new channel";
  ESP_LOGI(TAG,"Testing operating channel %u kHz",unsigned(active_channel_));return true;
 }
-void LoraApiGateway::queue_command(const protocol::Message &m){
+void LoraApiGateway::queue_command(const protocol::Message &m,unsigned slot){
+  if(slot>=MAX_NODES)return;
+  selected_=slot;
   using namespace lora_api_wire;
-  uint32_t key=0;float value=0;auto &n=nodes_[0];
+  uint32_t key=0;float value=0;auto &n=nodes_[selected_];
   if(!control_ready_||!n.online||!n.bidirectional||!n.power.received||!parse_command(m,key,value))return;
   if(migrating()){n.status("Network migration in progress");return;}
   Operation op=Operation::None;
@@ -293,123 +356,130 @@ void LoraApiGateway::queue_command(const protocol::Message &m){
   if(value<-3||value>600||std::floor(value)!=value||!valid_operation(op,int32_t(value))||(op==Operation::Power&&value>n.max_power)){n.status("Invalid command");n.power.dirty=true;n.interval.dirty=true;return;}
   if(n.immediate){
     // FIFO, bounded; never replace an in-flight authenticated command.
-    if(commands_.size()>=4){n.status("Command queue full");return;}
-    commands_.push_back({op,int32_t(value),millis()});n.status("Queued: immediate");return;
+    if(peer().commands.size()>=4){n.status("Command queue full");return;}
+    peer().commands.push_back({op,int32_t(value),millis()});n.status("Queued: immediate");return;
   }
-  if(queued_!=Operation::None|| (inflight_!=Operation::None&&!response_confirmed_)){ESP_LOGW(TAG,"Command busy; retry after confirmation");return;}
-  queued_=op;queued_value_=int32_t(value);queued_at_=millis();n.status("Queued: next uplink");
-  ESP_LOGI(TAG,"Queued command %u value %d for next snapshot",unsigned(op),int(queued_value_));
+  if(peer().queued!=Operation::None|| (peer().inflight!=Operation::None&&!peer().response_confirmed)){ESP_LOGW(TAG,"Command busy; retry after confirmation");return;}
+  peer().queued=op;peer().queued_value=int32_t(value);peer().queued_at=millis();n.status("Queued: next uplink");
+  ESP_LOGI(TAG,"Queued command %u value %d for next snapshot",unsigned(op),int(peer().queued_value));
 }
 // Snapshot ACK has its own slot; legacy nodes can still receive a piggybacked command.
 void LoraApiGateway::prepare_response(const lora_api_wire::Header &h,uint32_t now){
   using namespace lora_api_wire;
-  if(inflight_!=Operation::None&&!response_confirmed_){ESP_LOGW(TAG,"Previous command unconfirmed");nodes_[0].status("Unconfirmed");}
-  inflight_=Operation::None;response_packet_.clear();response_pending_=false;response_confirmed_=false;attempts_=0;
+  if(peer().inflight!=Operation::None&&!peer().response_confirmed){ESP_LOGW(TAG,"Previous command unconfirmed");nodes_[selected_].status("Unconfirmed");}
+  peer().inflight=Operation::None;peer().response_packet.clear();peer().response_pending=false;peer().response_confirmed=false;peer().attempts=0;
   if(control_seq_==UINT32_MAX){control_ready_=false;return;}
   Control c;c.target=h.mac;c.epoch=h.boot;c.sequence=h.seq;
-  if(queued_!=Operation::None&&uint32_t(now-queued_at_)<=660000u){c.op=queued_;c.value=queued_value_;inflight_=queued_;nodes_[0].status("Awaiting confirmation");}
-  if(queued_!=Operation::None&&c.op==Operation::None)nodes_[0].status("Expired");
-  queued_=Operation::None;
-  response_header_={gateway_mac_,gateway_epoch_,++control_seq_,0,1,CONTROL_VERSION};
+  if(peer().queued!=Operation::None&&uint32_t(now-peer().queued_at)<=660000u){c.op=peer().queued;c.value=peer().queued_value;peer().inflight=peer().queued;nodes_[selected_].status("Awaiting confirmation");}
+  if(peer().queued!=Operation::None&&c.op==Operation::None)nodes_[selected_].status("Expired");
+  peer().queued=Operation::None;
+  peer().response_header={gateway_mac_,gateway_epoch_,++control_seq_,0,1,CONTROL_VERSION};
   auto b=encode_control(c);
-  if(!seal(snapshot_header_.version==ASSOCIATED_VERSION?association_.down:down_key_,response_header_,b.data(),b.size(),response_packet_)){if(inflight_!=Operation::None)nodes_[0].status("Encryption failed");inflight_=Operation::None;return;}
-  response_due_=now+250;response_pending_=true;
+  if(!seal(peer().snapshot_header.version==ASSOCIATED_VERSION?peer().association.down:down_key_,peer().response_header,b.data(),b.size(),peer().response_packet)){if(peer().inflight!=Operation::None)nodes_[selected_].status("Encryption failed");peer().inflight=Operation::None;return;}
+  peer().response_due=now+250;peer().response_pending=true;
 }
 void LoraApiGateway::receive_receipt(const lora_api_wire::Bytes &packet,uint32_t now){
   using namespace lora_api_wire;
   Header h;Key k; lora_api_wire::Bytes b;Receipt r;
-  if(!control_ready_||!nodes_[0].bidirectional||!parse_header(packet,h)||h.version!=CONTROL_VERSION||h.count!=1||h.mac!=snapshot_header_.mac||h.boot!=snapshot_header_.boot)return;
-  if(snapshot_header_.version==ASSOCIATED_VERSION){if(!association_.node_matches(h))return;k=association_.up;}
+  if(!control_ready_||!nodes_[selected_].bidirectional||!parse_header(packet,h)||h.version!=CONTROL_VERSION||h.count!=1||h.mac!=peer().snapshot_header.mac||h.boot!=peer().snapshot_header.boot)return;
+  if(peer().snapshot_header.version==ASSOCIATED_VERSION){if(!peer().association.node_matches(h))return;k=peer().association.up;}
   else if(!control_key(radio_key_,h.mac,false,k))return;
   if(!unseal(k,packet,h,b)||!decode_receipt(b,r))return;
-  if(r.target!=gateway_mac_||!nodes_[0].online)return;
-  const bool command=!command_packet_.empty()&&r.epoch==command_header_.boot&&r.sequence==command_header_.seq;
-  const bool ack=!response_packet_.empty()&&!response_confirmed_&&r.epoch==response_header_.boot&&r.sequence==response_header_.seq;
+  if(r.target!=gateway_mac_||!nodes_[selected_].online)return;
+  const bool command=!peer().command_packet.empty()&&r.epoch==peer().command_header.boot&&r.sequence==peer().command_header.seq;
+  const bool ack=!peer().response_packet.empty()&&!peer().response_confirmed&&r.epoch==peer().response_header.boot&&r.sequence==peer().response_header.seq;
   if(!command&&!ack)return;
-  if(ack){response_confirmed_=true;response_pending_=false;}
-  auto &n=nodes_[0];
+  if(ack){peer().response_confirmed=true;peer().response_pending=false;}
+  auto &n=nodes_[selected_];
   // Authenticated capabilities are session-local; reconnect API clients to refresh number bounds.
   if(n.immediate!=r.immediate||n.max_power!=r.max_power||n.hardware_max!=r.hardware_max||n.radio_profile!=r.profile){
     n.immediate=r.immediate;n.max_power=r.max_power;n.hardware_max=r.hardware_max;n.radio_profile=r.profile;
     if(r.immediate)ESP_LOGI(TAG,"Node capabilities: effective TX -3..%d dBm, declared hardware max %u dBm, policy %u",int(r.max_power),unsigned(r.hardware_max),unsigned(r.profile));
-    close_node(0);
+    close_node(selected_);
   }
   // An older cached ACK may arrive after a newer command receipt. Do not roll back displayed state.
-  if(h.seq>receipt_state_seq_){
-  receipt_state_seq_=h.seq;
+  if(h.seq>peer().receipt_state_seq){
+  peer().receipt_state_seq=h.seq;
   n.power.receive(r.power,now);n.interval.receive(r.interval,now);
   n.timeout_ms=std::max<uint32_t>(420000u,2*r.interval*1000u+60000u);for(auto &e:n.sensors)e.timeout_ms=n.timeout_ms;
   n.power.dirty=true;n.interval.dirty=true;
   if(n.sensors.size()>=2){n.sensors[n.sensors.size()-2].receive(r.rssi,now);n.sensors[n.sensors.size()-1].receive(r.snr,now);}
   }
   if(command){
-    if(active_command_==Operation::Frequency&&requested_channel_){
+    if(peer().active_command==Operation::Frequency&&requested_channel_){
       if(r.status){requested_channel_=0;migration_status_="Node rejected channel";}
       else{channel_switch_ready_=true;switch_due_=now+250;migration_status_="Node accepted; retuning";}
     }
-    char status[96];std::snprintf(status,sizeof(status),"%s; %u ms; %u attempts",r.status?"Rejected":"Confirmed",unsigned(now-command_started_),command_attempts_);
-    n.command_rtt.receive(float(now-command_started_),now);n.status(status);ESP_LOGI(TAG,"Immediate command %u %s; TX %d dBm, interval %u s",unsigned(active_command_),status,int(r.power),unsigned(r.interval));
-    command_packet_.clear();active_command_=Operation::None;return;
+    char status[96];std::snprintf(status,sizeof(status),"%s; %u ms; %u attempts",r.status?"Rejected":"Confirmed",unsigned(now-peer().command_started),peer().command_attempts);
+    n.command_rtt.receive(float(now-peer().command_started),now);n.status(status);ESP_LOGI(TAG,"Immediate command %u %s; TX %d dBm, interval %u s",unsigned(peer().active_command),status,int(r.power),unsigned(r.interval));
+    peer().command_packet.clear();peer().active_command=Operation::None;return;
   }
-  if(inflight_!=Operation::None){n.status(r.status?"Rejected":"Confirmed");ESP_LOGI(TAG,"Command %u result %s; TX %d dBm, interval %u s",unsigned(inflight_),r.status?"rejected":"confirmed",int(r.power),unsigned(r.interval));}
+  if(peer().inflight!=Operation::None){n.status(r.status?"Rejected":"Confirmed");ESP_LOGI(TAG,"Command %u result %s; TX %d dBm, interval %u s",unsigned(peer().inflight),r.status?"rejected":"confirmed",int(r.power),unsigned(r.interval));}
   else ESP_LOGD(TAG,"Snapshot ACK confirmed; downlink RSSI %.1f SNR %.1f",r.rssi,r.snr);
-  inflight_=Operation::None;
+  peer().inflight=Operation::None;
   if(channel_trial_&&ack){channel_trial_=false;requested_channel_=0;migration_status_=save_channel_preference(active_channel_)?"Operating channel verified":"Operating channel verified; preference save failed";ESP_LOGI(TAG,"Operating channel verified: %u kHz",unsigned(active_channel_));}
 }
 // The timer starts at TX completion. Ignore completions from a superseded slot.
 void LoraApiGateway::finish_tx(){
   int result;if(!tx_.take(result))return;
   const auto kind=tx_kind_;tx_kind_=TxKind::None;
+  // The shared driver completes the TX belonging to this peer, not the most recently received peer.
+  unsigned saved=selected_;selected_=tx_peer_;
+  // Reserve a short receive opportunity for the addressed peer to answer.
+  // With multiple nodes, issuing a second downlink immediately can collide
+  // with the first peer's receipt on the shared half-duplex channel.
+  if(registered_nodes()>1){rx_guard_until_=millis()+600;rx_guard_active_=true;}
   if(kind==TxKind::JoinOffer){ESP_LOGD(TAG,"Join offer radio result %d",result);}
-  else if(kind==TxKind::Response&&tx_seq_==response_header_.seq){
-    ESP_LOGD(TAG,"Downlink %u attempt %u result %d",unsigned(tx_seq_),attempts_,result);
-    if(channel_trial_)ESP_LOGD(TAG,"Trial ACK TX %u kHz, %u bytes, elapsed %u ms, result %d",unsigned(active_channel_),unsigned(response_packet_.size()),unsigned(millis()-trial_tx_started_),result);
-    response_pending_=!response_confirmed_&&attempts_<3;response_due_=millis()+2500+lora_api_wire::retry_jitter(gateway_mac_,gateway_epoch_,tx_seq_,attempts_);
-  }else if(kind==TxKind::Command&&tx_seq_==command_header_.seq){
-    ESP_LOGD(TAG,"Immediate downlink %u attempt %u result %d",unsigned(tx_seq_),command_attempts_,result);
-    command_due_=millis()+1500u+command_attempts_*350u+lora_api_wire::retry_jitter(gateway_mac_,gateway_epoch_,tx_seq_,command_attempts_);
+  else if(kind==TxKind::Response&&tx_seq_==peer().response_header.seq){
+    ESP_LOGD(TAG,"Downlink %u attempt %u result %d",unsigned(tx_seq_),peer().attempts,result);
+    if(channel_trial_)ESP_LOGD(TAG,"Trial ACK TX %u kHz, %u bytes, elapsed %u ms, result %d",unsigned(active_channel_),unsigned(peer().response_packet.size()),unsigned(millis()-trial_tx_started_),result);
+    peer().response_pending=!peer().response_confirmed&&peer().attempts<3;peer().response_due=millis()+2500+lora_api_wire::retry_jitter(gateway_mac_,gateway_epoch_,tx_seq_,peer().attempts);
+  }else if(kind==TxKind::Command&&tx_seq_==peer().command_header.seq){
+    ESP_LOGD(TAG,"Immediate downlink %u attempt %u result %d",unsigned(tx_seq_),peer().command_attempts,result);
+    peer().command_due=millis()+1500u+peer().command_attempts*350u+lora_api_wire::retry_jitter(gateway_mac_,gateway_epoch_,tx_seq_,peer().command_attempts);
   }
+  selected_=saved;
 }
 void LoraApiGateway::pump_response(uint32_t now){
   if(tx_.busy())return;
-  if(!response_pending_){if(inflight_!=lora_api_wire::Operation::None&&!response_confirmed_&&uint32_t(now-response_due_)<0x80000000u){ESP_LOGW(TAG,"Command unconfirmed after retries");nodes_[0].status("Unconfirmed");inflight_=lora_api_wire::Operation::None;}return;}
-  if(int32_t(now-response_due_)<0)return;
-  if(!nodes_[0].online||!radio_||attempts_>=5||uint32_t(now-nodes_[0].last_rx)>30000u){response_pending_=false;if(inflight_!=lora_api_wire::Operation::None)nodes_[0].status("Unconfirmed");inflight_=lora_api_wire::Operation::None;return;}
+  if(!peer().response_pending){if(peer().inflight!=lora_api_wire::Operation::None&&!peer().response_confirmed&&uint32_t(now-peer().response_due)<0x80000000u){ESP_LOGW(TAG,"Command unconfirmed after retries");nodes_[selected_].status("Unconfirmed");peer().inflight=lora_api_wire::Operation::None;}return;}
+  if(int32_t(now-peer().response_due)<0)return;
+  if(!nodes_[selected_].online||!radio_||peer().attempts>=5||uint32_t(now-nodes_[selected_].last_rx)>30000u){peer().response_pending=false;if(peer().inflight!=lora_api_wire::Operation::None)nodes_[selected_].status("Unconfirmed");peer().inflight=lora_api_wire::Operation::None;return;}
   if(!tx_.ready(radio_))return;
-  if(!budget_.reserve(now,response_packet_.size())){response_pending_=false;if(inflight_!=lora_api_wire::Operation::None)nodes_[0].status("Duty budget exhausted");inflight_=lora_api_wire::Operation::None;ESP_LOGW(TAG,"Downlink duty budget exhausted");return;}
+  if(!budget_.reserve(now,peer().response_packet.size())){peer().response_pending=false;if(peer().inflight!=lora_api_wire::Operation::None)nodes_[selected_].status("Duty budget exhausted");peer().inflight=lora_api_wire::Operation::None;ESP_LOGW(TAG,"Downlink duty budget exhausted");return;}
   trial_tx_started_=millis();
-  if(!tx_.start(radio_,response_packet_)){response_due_=now+100;return;}
-  ++attempts_;tx_kind_=TxKind::Response;tx_seq_=response_header_.seq;finish_tx();
+  if(!tx_.start(radio_,peer().response_packet)){peer().response_due=now+100;return;}
+  ++peer().attempts;++tx_started_;tx_kind_=TxKind::Response;tx_peer_=selected_;tx_seq_=peer().response_header.seq;finish_tx();
 }
-void LoraApiGateway::clear_commands(){commands_.clear();command_packet_.clear();active_command_=lora_api_wire::Operation::None;}
+void LoraApiGateway::clear_commands(){peer().commands.clear();peer().command_packet.clear();peer().active_command=lora_api_wire::Operation::None;}
 void LoraApiGateway::pump_command(uint32_t now){
   using namespace lora_api_wire;
-  auto &n=nodes_[0];
-  if(!n.online||!n.immediate||!control_ready_||!radio_){if(!commands_.empty()||!command_packet_.empty())n.status("Node unavailable");clear_commands();return;}
+  auto &n=nodes_[selected_];
+  if(!n.online||!n.immediate||!control_ready_||!radio_){if(!peer().commands.empty()||!peer().command_packet.empty())n.status("Node unavailable");clear_commands();return;}
   if(tx_.busy())return;
   // ACKs and an active fragmented uplink have priority. SX1262 is half duplex.
-  if(response_pending_||(!response_packet_.empty()&&!response_confirmed_&&int32_t(now-response_due_)<0)||
-     (assembly_.bound&&!assembly_.finished&&uint32_t(now-assembly_.last)<10000u))return;
-  if(command_packet_.empty()){
-    while(!commands_.empty()&&uint32_t(now-commands_.front().at)>30000u){commands_.pop_front();n.status("Command expired");}
-    if(commands_.empty())return;
+  if(peer().response_pending||(!peer().response_packet.empty()&&!peer().response_confirmed&&int32_t(now-peer().response_due)<0)||
+     (peer().assembly.bound&&!peer().assembly.finished&&uint32_t(now-peer().assembly.last)<10000u))return;
+  if(peer().command_packet.empty()){
+    while(!peer().commands.empty()&&uint32_t(now-peer().commands.front().at)>30000u){peer().commands.pop_front();n.status("Command expired");}
+    if(peer().commands.empty())return;
     if(control_seq_==UINT32_MAX){control_ready_=false;clear_commands();return;}
-    auto job=commands_.front();commands_.pop_front();active_command_=job.op;
-    Control c;c.target=snapshot_header_.mac;c.epoch=snapshot_header_.boot;c.sequence=0;c.op=job.op;c.value=job.value;
-    command_header_={gateway_mac_,gateway_epoch_,++control_seq_,0,1,CONTROL_VERSION};
+    auto job=peer().commands.front();peer().commands.pop_front();peer().active_command=job.op;
+    Control c;c.target=peer().snapshot_header.mac;c.epoch=peer().snapshot_header.boot;c.sequence=0;c.op=job.op;c.value=job.value;
+    peer().command_header={gateway_mac_,gateway_epoch_,++control_seq_,0,1,CONTROL_VERSION};
     auto raw=encode_control(c);
-    if(!seal(snapshot_header_.version==ASSOCIATED_VERSION?association_.down:down_key_,command_header_,raw.data(),raw.size(),command_packet_)){n.status("Encryption failed");active_command_=Operation::None;return;}
-    command_attempts_=0;command_started_=job.at;command_due_=now;
+    if(!seal(peer().snapshot_header.version==ASSOCIATED_VERSION?peer().association.down:down_key_,peer().command_header,raw.data(),raw.size(),peer().command_packet)){n.status("Encryption failed");peer().active_command=Operation::None;return;}
+    peer().command_attempts=0;peer().command_started=job.at;peer().command_due=now;
   }
-  if(int32_t(now-command_due_)<0)return;
-  if(command_attempts_>=3||uint32_t(now-command_started_)>30000u){n.status("Command unconfirmed");command_packet_.clear();active_command_=Operation::None;return;}
+  if(int32_t(now-peer().command_due)<0)return;
+  if(peer().command_attempts>=3||uint32_t(now-peer().command_started)>30000u){n.status("Command unconfirmed");peer().command_packet.clear();peer().active_command=Operation::None;return;}
   if(!tx_.ready(radio_))return;
-  if(!budget_.reserve(now,command_packet_.size())){n.status("Duty budget exhausted");command_packet_.clear();active_command_=Operation::None;return;}
-  if(!tx_.start(radio_,command_packet_)){command_due_=now+100;return;}
-  ++command_attempts_;n.status("Awaiting immediate confirmation");
-  tx_kind_=TxKind::Command;tx_seq_=command_header_.seq;finish_tx();
+  if(!budget_.reserve(now,peer().command_packet.size())){n.status("Duty budget exhausted");peer().command_packet.clear();peer().active_command=Operation::None;return;}
+  if(!tx_.start(radio_,peer().command_packet)){peer().command_due=now+100;return;}
+  ++peer().command_attempts;n.status("Awaiting immediate confirmation");
+  ++tx_started_;tx_kind_=TxKind::Command;tx_peer_=selected_;tx_seq_=peer().command_header.seq;finish_tx();
 }
-void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.5.1-rc1-fix1: virtual TCP %u, dynamic sensor registry, mDNS %s; duty budget %u ms/h",base_port_,mdns_discovery_?"enabled":"disabled",unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime and snapshot watermark",lora_api_wire::RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s; strict association %s",discovery_enabled_?"enabled":"disabled",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str(),(require_association_||scan_discovery_)?"yes":"no");}
+void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.5.1-rc2: virtual TCP %u, dynamic registry (up to 8 nodes), mDNS %s; duty budget %u ms/h",base_port_,mdns_discovery_?"enabled":"disabled",unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime and snapshot watermark",lora_api_wire::RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s; strict association %s",discovery_enabled_?"enabled":"disabled",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str(),(require_association_||scan_discovery_)?"yes":"no");}
 void LoraApiGateway::close_node(unsigned node){for(auto &c:clients_)if(c->index==node)c->dead=true;}
 // Cooperative ESPHome loop: LAN clients, then radio scheduling and dirty-state fan-out.
 // Native async is used when available; the legacy driver still blocks during airtime.
@@ -418,20 +488,31 @@ void LoraApiGateway::loop(){
   finish_tx();
   const auto now=millis();
   for(unsigned i=0;i<nodes_.size();i++){
-    auto &n=nodes_[i];n.expire(now);n.command_rtt.expire(now);if(!n.online){close_node(i);n.power.received=false;n.interval.received=false;if(queued_!=lora_api_wire::Operation::None){queued_=lora_api_wire::Operation::None;n.status("Node offline");}}
+    selected_=i;if(peer().candidate.valid&&uint32_t(now-peer().offer_created)>10000u){peer().candidate={};peer().offer_pending=false;}auto &n=nodes_[i];n.expire(now);n.command_rtt.expire(now);if(!n.online){close_node(i);n.power.received=false;n.interval.received=false;if(peer().queued!=lora_api_wire::Operation::None){peer().queued=lora_api_wire::Operation::None;n.status("Node offline");}}
     if(listeners_[i]<0) continue;
     int fd=::accept(listeners_[i],nullptr,nullptr);
     if(fd<0) continue;
-    if(!n.online||clients_.size()>=MAX_CLIENTS||!nonblock(fd)){::close(fd);continue;}
+    if(!n.online||clients_.size()>=MAX_CLIENTS||std::count_if(clients_.begin(),clients_.end(),[i](const auto &c){return c->index==i&&!c->dead;})>=4||!nonblock(fd)){::close(fd);continue;}
     clients_.push_back(std::make_unique<Client>(fd,i,now));
   }
   update_mdns(now);
   for(auto &c:clients_)c->pump(nodes_[c->index],context_,now,*this);
-  if(!pump_channel(now)){
-    pump_response(now);
-    if((scan_discovery_||active_channel_==lora_api_wire::BOOTSTRAP_KHZ)&&!channel_trial_)pump_join(millis());
-    if(!offer_pending_&&!channel_trial_)pump_command(millis());
+  if(rx_guard_active_&&lora_api_wire::deadline_reached(now,rx_guard_until_))rx_guard_active_=false;
+  if(!pump_channel(now)&&!rx_guard_active_){
+    const auto started=tx_started_;
+    // One half-duplex radio, round-robin peers within each priority class.
+    // ACKs first, then join offers, then commands. Never use another peer's keys or buffers.
+    for(unsigned phase=0;phase<3&&!tx_.busy()&&tx_started_==started;++phase){
+      for(unsigned j=0;j<MAX_NODES&&!tx_.busy()&&tx_started_==started;++j){
+        selected_=(next_peer_+j)%MAX_NODES;
+        if(phase==0)pump_response(millis());
+        else if(phase==1&&(scan_discovery_||active_channel_==lora_api_wire::BOOTSTRAP_KHZ)&&!channel_trial_)pump_join(millis());
+        else if(phase==2&&!channel_trial_&&can_schedule_command())pump_command(millis());
+      }
+    }
+    next_peer_=(next_peer_+1)%MAX_NODES;
   }
+  selected_=0;
   for(auto &n:nodes_) {
     if(n.immediate&&n.command_rtt.dirty){n.command_rtt.dirty=false;for(auto &c:clients_)if(!c->dead&&c->state.subscribed&&!c->state.closing&& &nodes_[c->index]==&n)c->send_message(sensor_state(n.command_rtt));}
     if(n.bidirectional&&n.command_dirty){n.command_dirty=false;for(auto &c:clients_)if(!c->dead&&c->state.subscribed&&!c->state.closing&& &nodes_[c->index]==&n)c->send_message(command_state(n));}

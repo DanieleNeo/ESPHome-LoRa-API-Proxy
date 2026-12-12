@@ -36,21 +36,31 @@ class DurableAirtimeBudget : public AirtimeBudget {
  private:
   const char *ns_=nullptr;uint32_t durable_=0;bool ready_=false;
 };
-// One-node durable replay watermark. Commit authenticated, fully validated
+// Per-slot durable membership and replay watermark. Commit authenticated, fully validated
 // snapshots before publishing them. On reboot the same snapshot cannot restore
 // stale state; the node will send a newer full descriptor after ACK timeout.
-// This must become a per-node store when the multi-node registry is introduced.
+// Slot zero retains the legacy NVS key; other slots use independent keys.
 class SnapshotWatermark {
  public:
-  bool restore() {
+  bool restore(unsigned slot=0) {
+    if(slot>7)return false;
+    key_=slot==0?"snapshot":"snapshot"+std::to_string(slot);
     ready_=false;bound_=false;nvs_handle_t h;
     if(nvs_open("lap_rx_guard",NVS_READWRITE,&h)!=ESP_OK)return false;
-    std::array<uint8_t,14> b{};size_t len=b.size();auto e=nvs_get_blob(h,"snapshot",b.data(),&len);nvs_close(h);
+    std::array<uint8_t,14> b{};size_t len=b.size();auto e=nvs_get_blob(h,key_.c_str(),b.data(),&len);nvs_close(h);
     if(e==ESP_ERR_NVS_NOT_FOUND){ready_=true;return true;}
     if(e!=ESP_OK||len!=b.size())return false;
     std::copy_n(b.begin(),6,mac_.begin());boot_=get32(b.data()+6);seq_=get32(b.data()+10);
-    if(!boot_||!seq_)return false;
+    if(!boot_)return false;
     bound_=ready_=true;return true;
+  }
+  bool bound() const{return bound_;}
+  const Mac &mac()const{return mac_;}
+  bool matches(const Mac &m)const{return bound_&&mac_==m;}
+  bool enroll(const Header &h){
+    if(!can_pair(h))return false;
+    if(bound_)return true;
+    return store(h.mac,h.boot,0);
   }
   // Enrollment may renew the current boot, but never replace the durable MAC
   // or return to an earlier node boot epoch.
@@ -60,13 +70,17 @@ class SnapshotWatermark {
   }
   bool commit(const Header &h) {
     if(!allows(h))return false;
-    Bytes b(h.mac.begin(),h.mac.end());put32(b,h.boot);put32(b,h.seq);
-    nvs_handle_t n;if(nvs_open("lap_rx_guard",NVS_READWRITE,&n)!=ESP_OK)return false;
-    auto e=nvs_set_blob(n,"snapshot",b.data(),b.size());if(e==ESP_OK)e=nvs_commit(n);nvs_close(n);
-    if(e!=ESP_OK)return false;
-    mac_=h.mac;boot_=h.boot;seq_=h.seq;bound_=true;return true;
+    return store(h.mac,h.boot,h.seq);
   }
  private:
+  bool store(const Mac &mac,uint32_t boot,uint32_t seq){
+    Bytes b(mac.begin(),mac.end());put32(b,boot);put32(b,seq);
+    nvs_handle_t n;if(nvs_open("lap_rx_guard",NVS_READWRITE,&n)!=ESP_OK)return false;
+    auto e=nvs_set_blob(n,key_.c_str(),b.data(),b.size());if(e==ESP_OK)e=nvs_commit(n);nvs_close(n);
+    if(e!=ESP_OK)return false;
+    mac_=mac;boot_=boot;seq_=seq;bound_=true;return true;
+  }
+  std::string key_="snapshot";
   Mac mac_{};uint32_t boot_=0,seq_=0;bool bound_=false,ready_=false;
 };
 }

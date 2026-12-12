@@ -29,7 +29,7 @@ inline bool parse_header(const Bytes &b,Header &h){if(b.size()<=HEADER+TAG_SIZE|
 // GCM nonce uniqueness depends on a durably reserved boot epoch and a non-wrapping sequence.
 // A retransmission must retain the identical header and plaintext.
 inline std::array<uint8_t,12> nonce(const Header &h){std::array<uint8_t,12> n{};for(unsigned i=0;i<4;i++){n[i]=uint8_t(h.boot>>(i*8));n[4+i]=uint8_t(h.seq>>(i*8));}n[8]=h.index;n[9]=h.mac[3];n[10]=h.mac[4];n[11]=h.mac[5];return n;}
-// Authenticate each fragment before buffering it. This registry deliberately binds one MAC.
+// Authenticate each fragment before buffering it. Each reassembly context deliberately binds one MAC; the gateway owns one context per peer.
 // A completed sequence cannot be applied twice; the gateway additionally persists its watermark.
 struct Assembly {Mac mac{};bool bound=false;uint32_t boot=0,seq=0,last=0;uint8_t count=0;bool finished=false;std::array<Bytes,MAX_CHUNKS> chunks;uint16_t mask=0;
  bool accept(const Header &h,const Bytes &plain,uint32_t now,Bytes &out){if(h.count==0||h.count>MAX_CHUNKS||h.index>=h.count||plain.empty()||plain.size()>CHUNK)return false;if(bound&&mac!=h.mac)return false;if(!bound){mac=h.mac;bound=true;}if(h.boot<boot||(h.boot==boot&&h.seq<seq))return false;if(h.boot!=boot||h.seq!=seq||(!finished&&uint32_t(now-last)>30000u)){boot=h.boot;seq=h.seq;count=h.count;mask=0;finished=false;for(auto &c:chunks)c.clear();last=now;}if(finished||count!=h.count||uint32_t(now-last)>30000)return false;uint16_t bit=uint16_t(1u<<h.index);if(mask&bit)return false;chunks[h.index]=plain;mask|=bit;if(mask!=uint16_t((1u<<count)-1))return false;out.clear();for(unsigned i=0;i<count;i++)out.insert(out.end(),chunks[i].begin(),chunks[i].end());finished=true;return true;}

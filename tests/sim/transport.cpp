@@ -23,6 +23,7 @@ static std::map<std::string,uint32_t> nvs_values;
 static std::map<unsigned,std::string> nvs_handles;
 static std::map<std::string,Bytes> nvs_blobs;
 static bool fail_nvs_writes=false;
+static std::string device_namespace;
 static unsigned settings_writes=0,handle_seq=0;
 static unsigned descriptor_count=0,command_tx=0,drop_receipts=0;
 static bool drop_all_receipts=false;
@@ -35,7 +36,7 @@ uint32_t esphome::millis(){return clock_ms;}
 void mock_log(const char*,const char*,...){}
 bool sensor::Sensor::has_state(){return true;}
 int esp_read_mac(uint8_t *p,int){std::copy(fake_mac.begin(),fake_mac.end(),p);return ESP_OK;}
-int nvs_open(const char *ns,int,nvs_handle_t *h){*h=++handle_seq;nvs_handles[*h]=ns;return ESP_OK;}
+int nvs_open(const char *ns,int,nvs_handle_t *h){*h=++handle_seq;nvs_handles[*h]=device_namespace+ns;return ESP_OK;}
 int nvs_get_u32(nvs_handle_t h,const char *k,uint32_t *v){auto it=nvs_values.find(nvs_handles.at(h)+"/"+k);if(it==nvs_values.end())return ESP_ERR_NVS_NOT_FOUND;*v=it->second;return ESP_OK;}
 int nvs_set_u32(nvs_handle_t h,const char *k,uint32_t v){if(fail_nvs_writes)return ESP_FAIL;auto ns=nvs_handles.at(h)+"/"+k;nvs_values[ns]=v;if(ns=="lap_node_cfg/settings")++settings_writes;return ESP_OK;}
 int nvs_commit(nvs_handle_t){return ESP_OK;}void nvs_close(nvs_handle_t h){nvs_handles.erase(h);}
@@ -66,9 +67,13 @@ int noise::NoiseResponderHandshake::write_message(uint8_t*,size_t,size_t&){retur
 void lora_api_gateway::LoraApiGateway::update_mdns(uint32_t){}
 class Gateway : public lora_api_gateway::LoraApiGateway {
  public:
-  void init(sx126x::SX126x *r,const Key &k,uint32_t epoch){set_radio(r);assert(replay_.restore()&&budget_.restore("lap_gw_air",clock_ms));radio_key_=k;gateway_mac_=gateway_mac;gateway_epoch_=epoch;assert(control_key(k,gateway_mac_,true,down_key_));control_ready_=true;restore_channel_preference();nodes_[0].timeout_ms=420000;p::init_controls(nodes_[0]);}
-  p::Node &state(){return nodes_[0];}
-  const Association &session()const{return association_;}
+  void init(sx126x::SX126x *r,const Key &k,uint32_t epoch){set_radio(r);assert(restore_peers()&&budget_.restore("lap_gw_air",clock_ms));radio_key_=k;gateway_mac_=gateway_mac;gateway_epoch_=epoch;assert(control_key(k,gateway_mac_,true,down_key_));control_ready_=true;restore_channel_preference();nodes_[0].timeout_ms=420000;p::init_controls(nodes_[0]);}
+  bool ensure_listener(unsigned) override{return true;}
+  p::Node &state(unsigned i=0){return nodes_[i];}
+  const Association &session_at(unsigned i)const{return peers_[i].association;}
+  int slot(const Mac &m)const{return find_peer(m);}
+  void power_at(unsigned i,int v){p::Bytes b;p::fixed_field(b,1,state(i).power.key);p::float_field(b,2,v);queue_command({51,b},i);}
+  const Association &session()const{return peers_[0].association;}
   void power(int v){p::Bytes b;p::fixed_field(b,1,state().power.key);p::float_field(b,2,v);queue_command({51,b});}
   void interval(int v){p::Bytes b;p::fixed_field(b,1,state().interval.key);p::float_field(b,2,v);queue_command({51,b});}
   void ping(){p::Bytes b;p::fixed_field(b,1,p::entity_key("proxy_ping"));queue_command({62,b});}
@@ -77,7 +82,7 @@ class Gateway : public lora_api_gateway::LoraApiGateway {
 };
 class Node : public lora_api_node::LoraApiNode {
  public:
-  void init(sx126x::SX126x *r,const Key &k,sensor::Sensor *sensor,bool discover=false,const std::string &network="home"){set_discovery(discover,network);set_radio(r);set_policy(14,36000,10,22,0);set_identity("tracker","Tracker");for(unsigned i=0;i<k.size();i++)set_key_byte(i,k[i]);add_sensor(sensor,"battery","Battery","V","voltage",2);setup();}
+  void init(sx126x::SX126x *r,const Key &k,sensor::Sensor *sensor,bool discover=false,const std::string &network="home",const std::string &name="tracker"){set_discovery(discover,network);set_radio(r);set_policy(14,36000,10,22,0);set_identity(name,name);for(unsigned i=0;i<k.size();i++)set_key_byte(i,k[i]);add_sensor(sensor,"battery","Battery","V","voltage",2);setup();}
   void force_snapshot(){next_snapshot_=clock_ms;}
   int power()const{return power_;}
   unsigned interval()const{return interval_;}
@@ -110,6 +115,65 @@ static void step(Gateway &g,Node &n,sx126x::SX126x &gr,sx126x::SX126x &nr,uint32
    else assert(false);
   }
  }
+}
+// Multiple physical nodes share the radio medium, not their simulated NVS.
+// This models delivery/half-duplex admission, not RF collision or capture physics.
+struct SimPeer {Node *node; sx126x::SX126x *radio; std::string ns; bool enabled=true;};
+static void multi_step(Gateway &g,sx126x::SX126x &gr,std::vector<SimPeer> &nodes,uint32_t duration){
+ for(uint32_t end=clock_ms+duration;clock_ms<end;clock_ms+=10){
+  device_namespace.clear();g.loop();
+  for(auto &n:nodes)if(n.enabled){device_namespace=n.ns;n.node->loop();}
+  for(auto it=air.begin();it!=air.end();){
+   if(it->due>clock_ms){++it;continue;}auto f=std::move(*it);it=air.erase(it);
+   device_namespace.clear();for(auto &n:nodes)if(n.radio==f.source)device_namespace=n.ns;
+#if LAP_NATIVE_ASYNC
+   auto *listener=f.source->listener;assert(listener);f.source->listener=nullptr;listener->on_transmit_complete(sx126x::SX126xError::SX126X_ERROR_NONE);
+#endif
+   if(f.source==&gr){for(auto &n:nodes){if(!n.enabled||n.radio->frequency!=f.frequency)continue;
+#if LAP_NATIVE_ASYNC
+    if(n.radio->is_transmitting())continue;
+#endif
+    device_namespace=n.ns;n.node->receive_packet(f.packet,-91,10);}}
+   else if(f.frequency==gr.frequency){
+#if LAP_NATIVE_ASYNC
+    if(gr.is_transmitting())continue;
+#endif
+    device_namespace.clear();g.receive_packet(f.packet,-90,10);
+   }
+  }
+ }
+ device_namespace.clear();
+}
+static void test_multi(const Key &key,bool scan){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();
+ if(scan)nvs_values["lap_channel/preferred"]=868500;
+ sx126x::SX126x gr,r0,r1,r2;Gateway g;g.set_scan_discovery(scan);g.init(&gr,key,1);g.set_discovery(true,true,"home");
+ Node n0,n1,n2;sensor::Sensor s0,s1,s2;s0.state=1;s1.state=2;s2.state=3;
+ const Mac m0{1,2,3,4,5,10},m1{1,2,3,4,5,11},m2{1,2,3,4,5,12};
+ std::vector<SimPeer> nodes;
+ auto enroll=[&](Node &n,sx126x::SX126x &r,sensor::Sensor &s,const Mac &m,const char *name){
+  fake_mac=m;device_namespace=std::string(name)+"/";n.set_scan_discovery(scan);n.init(&r,key,&s,true,"home",name);nodes.push_back({&n,&r,device_namespace});device_namespace.clear();
+  multi_step(g,gr,nodes,scan?100000:12000);
+ };
+ enroll(n0,r0,s0,m0,"peer-a");enroll(n1,r1,s1,m1,"peer-b");enroll(n2,r2,s2,m2,"peer-c");
+ assert(g.registered_nodes()==3&&g.online_nodes()==3);
+ assert(g.slot(m0)==0&&g.slot(m1)==1&&g.slot(m2)==2);
+ assert(g.state(0).port==6054&&g.state(1).port==6055&&g.state(2).port==6056);
+ assert(g.session_at(0).down!=g.session_at(1).down&&g.session_at(1).down!=g.session_at(2).down);
+ assert(g.state(0).sensors[0].value==1&&g.state(1).sensors[0].value==2&&g.state(2).sensors[0].value==3);
+ g.power_at(0,8);g.power_at(1,9);g.power_at(2,12);multi_step(g,gr,nodes,6000);
+ assert(n0.power()==8&&n1.power()==9&&n2.power()==12);
+ assert(g.state(0).power.value==8&&g.state(1).power.value==9&&g.state(2).power.value==12);
+ assert(!g.request_channel(869525)&&!g.migrating());
+ nodes[2].enabled=false;multi_step(g,gr,nodes,430000);
+ assert(g.registered_nodes()==3&&g.online_nodes()==2&&!g.request_channel(869525));
+ // The offline peer remains part of membership after a gateway reboot.
+ Gateway restart;restart.set_scan_discovery(scan);restart.init(&gr,key,2);restart.set_discovery(true,true,"home");
+ assert(restart.registered_nodes()==3&&restart.online_nodes()==0&&restart.slot(m2)==2&&!restart.request_channel(869525));
+ n0.force_snapshot();n1.force_snapshot();multi_step(restart,gr,nodes,160000);
+ assert(restart.registered_nodes()==3&&restart.online_nodes()==2&&restart.state(1).port==6055&&!restart.request_channel(869525));
+ std::cout<<"PASS: three-node "<<(scan?"SCAN":"RENDEZVOUS")<<" enrollment, independent telemetry/keys/commands, stable API ports, offline member and reboot migration guard\n";
+ fake_mac={1,2,3,4,5,6};
 }
 int main(){
  Key key{};key.fill(42);sx126x::SX126x gr,nr;sensor::Sensor sensor;sensor.state=3.8f;Gateway g;Node n;g.init(&gr,key,1);n.init(&nr,key,&sensor);
@@ -208,10 +272,28 @@ int main(){
  lora_radio_ctrl::LoraRadio manager;lora_radio_ctrl::ProfileChannel picker(&manager);
  manager.set_radio(&gr2);manager.set_gateway(&channel_gateway);manager.set_channel_select(&picker);manager.setup();assert(picker.published==4);
  const auto rearm_before=nr2.configurations;
- manager.choose_channel(9);assert(picker.published==9);drop_ack_frequency=869525000;manager.press(2);
+ // User selection alone starts a coordinated migration. Selecting another
+ // option while busy must neither replace the target nor start a second one.
+ manager.choose_channel(4);assert(!channel_gateway.migrating()&&picker.published==4);
+ drop_ack_frequency=869525000;manager.choose_channel(9);
+ assert(channel_gateway.migrating()&&picker.published==9);
+ manager.choose_channel(8);assert(channel_gateway.migrating()&&picker.published==9);
  step(channel_gateway,channel_reboot,gr2,nr2,95000,key);manager.loop();drop_ack_frequency=0;
  assert(channel_gateway.radio_associated()&&channel_gateway.active_channel()==BOOTSTRAP_KHZ&&picker.published==4);
  assert(nr2.configurations>=rearm_before+3); // retune, trial RX re-arm, recovery
+ // A valid selection must also succeed without pressing a button.
+ manager.choose_channel(8);assert(channel_gateway.migrating()&&picker.published==8);
+ step(channel_gateway,channel_reboot,gr2,nr2,12000,key);manager.loop();
+ assert(!channel_gateway.migrating()&&channel_gateway.active_channel()==868500&&picker.published==8);
+ manager.choose_channel(4);step(channel_gateway,channel_reboot,gr2,nr2,12000,key);manager.loop();
+ assert(channel_gateway.active_channel()==BOOTSTRAP_KHZ&&picker.published==4);
+ // Rejection by the peer also restores the Select, rather than leaving a
+ // proposed channel that was never made active.
+ channel_reboot.set_channel_mask(BOOTSTRAP_ONLY);
+ manager.choose_channel(8);step(channel_gateway,channel_reboot,gr2,nr2,5000,key);manager.loop();
+ assert(!channel_gateway.migrating()&&channel_gateway.active_channel()==BOOTSTRAP_KHZ&&picker.published==4);
+ std::cout<<"PASS: automatic Select migration, no-op selection, busy guard, success and node rejection rollback\n";
+ channel_reboot.set_channel_mask(ALL_CHANNELS);
  std::cout<<"PASS: field failure reproduced (uplink OK, new-channel downlink ACK lost); RX re-arm, automatic recovery and selector rollback\n";
  // SCAN mode never opens discovery windows. A cold client sweeps only the local
  // allowlist, including a non-bootstrap channel selected before gateway reboot.
@@ -256,6 +338,7 @@ int main(){
  j.scan=false;assert(!decode_join(encode_join(j),decoded));
  j.profile.frequency=868300000;j.profile.sf=12;assert(!decode_join(encode_join(j),decoded));
  std::cout<<"PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile\n";
+ test_multi(key,false);test_multi(key,true);
  std::cout<<"PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection\n";
  std::cout<<"PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend "<<RadioTx::mode()<<"\n";
 }

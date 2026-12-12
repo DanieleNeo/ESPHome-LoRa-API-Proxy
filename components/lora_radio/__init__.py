@@ -27,7 +27,10 @@ SCHEMA = {cv.GenerateID():cv.declare_id(Radio),cv.Required('radio_id'):cv.use_id
 for key,name,unit,_,_,_ in NUMBERS:
     SCHEMA[cv.Optional(key,default={'name':name}) if key=='tx_power' else cv.Optional(key)]=number.number_schema(ProfileNumber,entity_category='config',unit_of_measurement=unit)
 for key,name in BUTTONS:
-    SCHEMA[cv.Optional(key,default={'name':name})]=button.button_schema(ProfileButton,entity_category='config')
+    # The Select now requests migration directly; retain the old Apply button
+    # only if an installation explicitly declares it for compatibility.
+    field = cv.Optional(key) if key == 'apply_channel' else cv.Optional(key,default={'name':name})
+    SCHEMA[field]=button.button_schema(ProfileButton,entity_category='config')
 for key,name in TEXTS:
     SCHEMA[cv.Optional(key,default={'name':name})]=text_sensor.text_sensor_schema(entity_category='diagnostic')
 CONFIG_SCHEMA = cv.All(cv.Schema(SCHEMA).extend(cv.COMPONENT_SCHEMA),cv.only_with_framework('esp-idf'))
@@ -64,7 +67,7 @@ async def to_code(c):
         entity=await number.new_number(c[key],var,i,min_value=lo,max_value=hi,step=step)
         cg.add(var.set_control(i,entity))
     for i,(key,_) in enumerate(BUTTONS):
-        await button.new_button(c[key],var,i)
+        if key in c: await button.new_button(c[key],var,i)
     status=await text_sensor.new_text_sensor(c['profile_status'])
     cg.add(var.set_status_sensor(status))
     active=await text_sensor.new_text_sensor(c['active_profile'])

@@ -47,7 +47,7 @@ class EspMdnsBackend {
       {"version", "2026.11.0"}, {"platform", "ESP32"},
       {"board", "loraproxy.virtual_node"},
       {"api_encryption", "Noise_NNpsk0_25519_ChaChaPoly_SHA256"},
-      {"project_name", "loraproxy.virtual_node"}, {"project_version", "0.5.1-rc1-fix1"}
+      {"project_name", "loraproxy.virtual_node"}, {"project_version", "0.5.1-rc2"}
     };
     err = mdns_service_add_for_host(r.name.c_str(), "_esphomelib", "_tcp",
                                     r.name.c_str(), r.port, txt, sizeof(txt)/sizeof(txt[0]));
@@ -75,13 +75,15 @@ void LoraApiGateway::update_mdns(uint32_t now) {
   if (!mdns_discovery_ || uint32_t(now - mdns_last_check_) < 5000u) return;
   mdns_last_check_ = now;
 #ifdef USE_MDNS
+  EspMdnsBackend backend;
+  for(unsigned i=0;i<MAX_NODES;++i){
   MdnsRecord desired;
-  const auto &n = nodes_[0];
-  if (n.online && listeners_[0] >= 0) {
+  const auto &n = nodes_[i];
+  if (n.online && listeners_[i] >= 0) {
     desired = {n.name, n.compact_mac, n.friendly, n.port, station_ipv4()};
   }
-  EspMdnsBackend backend;
-  mdns_registry_.sync(desired, backend);
+  mdns_registries_[i].sync(desired, backend);
+  }
 #else
   ESP_LOGW(MDNS_TAG, "Native mDNS disabled; virtual API is still available manually");
   mdns_discovery_ = false;
