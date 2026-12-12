@@ -40,3 +40,7 @@ No wire format change. The gateway routes by full MAC and uses independent sessi
 ## 0.5.1-rc3 transaction extension
 
 The v2 frame layout is unchanged. Standalone control operations 6–9 represent ChannelPrepare, ChannelCommit, ChannelVerify, and ChannelFinalize. Their signed 32-bit value is a positive transaction token: bits 4–30 encode the nonzero per-gateway-boot transaction number, bits 0–3 the index in the fixed operating-channel table. Bit 31 must be clear. Session keys, MAC, epoch and receipt sequence bind the individual operations. Nodes accept COMMIT, VERIFY and FINALIZE only with the matching token and local phase; PREPARE and COMMIT independently validate channel policy. Old nodes reject unknown operations, so no migration fallback is attempted. Discovery v3 adds an optional offer-only extension: marker 2 followed by little-endian uint32 operating kHz. Marker 1 (SCAN) is unchanged and mutually exclusive with marker 2. See [RC3](unanimous-migration-051-rc3.md).
+
+## 0.5.1-rc4 shared PHY extension
+
+Operations 10–13 carry a canonical authenticated PHY token and use the same unanimous phases as RC3. A packed PHY decision is saved atomically in the existing NVS preferred key; the authenticated JOIN_OFFER extension 3 announces it to rendezvous clients. Fixed-modulation operations and discovery formats are retained. The rolling-hour ledger uses the physically tuned PHY, including during rendezvous windows. See [RC4 exact encoding, timing and restrictions](phy-migration-051-rc4.md).

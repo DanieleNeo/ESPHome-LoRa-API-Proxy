@@ -1,7 +1,7 @@
 """Pure policy rules for the qualified 868.3 MHz bootstrap profile."""
 import math
 
-# Qualified plan for BW125/SF7 only. Non-EU profiles must explicitly opt in
+# Qualified channel centres (runtime checks validate bandwidth). Non-EU profiles must explicitly opt in
 # to additional channels; an authorization may not cover the whole plan.
 OPERATING_CHANNELS = (868100,868150,868200,868250,868300,868350,868400,868450,868500,869525)
 

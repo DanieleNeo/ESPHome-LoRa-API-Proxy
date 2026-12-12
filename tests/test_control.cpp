@@ -21,7 +21,20 @@ int main(){
  // A missing fragment is recovered by retransmitting the identical message; completed duplicates are not reapplied.
  Assembly a;Bytes joined,chunk(CHUNK,1),tail(5,2);Header f{node,5,10,1,2};assert(!a.accept(f,tail,1,joined));f.index=0;assert(a.accept(f,chunk,1000,joined));assert(!a.accept(f,chunk,2000,joined));
  Assembly expired;f.seq=11;f.index=1;assert(!expired.accept(f,tail,1,joined));f.index=0;assert(!expired.accept(f,chunk,31001,joined));f.index=1;assert(expired.accept(f,tail,31002,joined));
- AirtimeBudget budget;unsigned count=0;while(budget.reserve(100,194))++count;assert(count>0&&budget.used<=36000&&!budget.reserve(3599999,194));assert(budget.reserve(3601100,194));assert(airtime_ms(194)>300&&airtime_ms(194)<350);
+ Phy slow{868300,125,9,8,32},wide{868300,250,8,6,16},restored;
+ assert(slow.valid()&&wide.valid()&&decode_phy(phy_code(slow),restored)&&restored==slow);
+ assert(!decode_phy(0x7fff,restored)&&!decode_phy(0,restored));
+ assert(operation_phy(Operation::ProfilePrepare,profile_token(42,wide))==wide);
+ assert(!valid_operation(Operation::ProfilePrepare,0));
+ assert(!Phy({869525,250,7,5,8}).valid());
+ assert(phy_airtime_ms(194,slow)>airtime_ms(194)&&phy_airtime_ms(194,slow)<4000);
+ for(auto f:OPERATING_CHANNELS)for(unsigned bw:{125u,250u})for(unsigned sf=7;sf<=9;++sf)for(unsigned cr=5;cr<=8;++cr)for(unsigned pre=8;pre<=32;++pre){
+  Phy candidate{f,uint16_t(bw),uint8_t(sf),uint8_t(cr),uint8_t(pre)};
+  if(candidate.valid()){assert(decode_phy(phy_code(candidate),restored)&&restored==candidate&&phy_airtime_ms(194,candidate)<4000);}
+  else assert(phy_code(candidate)==0);
+ }
+ AirtimeBudget slow_budget;slow_budget.phy=slow;assert(slow_budget.reserve(0,194)&&slow_budget.used==phy_airtime_ms(194,slow));
+ AirtimeBudget budget;unsigned count=0;while(budget.reserve(100,194))++count;assert(count>0&&budget.used<=36000&&!budget.reserve(3599999,194));assert(budget.reserve(3604100,194));assert(airtime_ms(194)>300&&airtime_ms(194)<350);
  p::Node n;p::init_controls(n);n.bidirectional=true;assert(p::entities(n).size()==5&&p::states(n).size()==3);p::Bytes command;p::fixed_field(command,1,n.power.key);p::float_field(command,2,-3);uint32_t key;float v;assert(p::parse_command({51,command},key,v)&&key==n.power.key&&v==-3);command.clear();p::fixed_field(command,1,n.power.key);assert(p::parse_command({51,command},key,v)&&v==0);p::uint_field(command,3,1);assert(!p::parse_command({51,command},key,v));
  std::cout<<"PASS: control/receipt codec, bounds, duplicate/replay guard, descriptor recovery, compact states, airtime budget, native Number/Button/Text messages\n";
 }

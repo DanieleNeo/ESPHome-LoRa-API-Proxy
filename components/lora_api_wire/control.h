@@ -6,15 +6,17 @@ namespace esphome::lora_api_wire {
 constexpr uint8_t CONTROL_VERSION=2;
 constexpr uint8_t MODERN_SNAPSHOT=0;  // impossible first byte for a valid v1 snapshot
 constexpr uint32_t MIN_INTERVAL=60, MAX_INTERVAL=600, DEFAULT_INTERVAL=180;
-enum class Operation:uint8_t { None=0, Power=1, Interval=2, Snapshot=3, Ping=4, Frequency=5, ChannelPrepare=6, ChannelCommit=7, ChannelVerify=8, ChannelFinalize=9 };
+enum class Operation:uint8_t { None=0, Power=1, Interval=2, Snapshot=3, Ping=4, Frequency=5, ChannelPrepare=6, ChannelCommit=7, ChannelVerify=8, ChannelFinalize=9, ProfilePrepare=10, ProfileCommit=11, ProfileVerify=12, ProfileFinalize=13 };
 // The value binds every phase to the same transaction and channel. No wall clock is required.
 inline int32_t channel_token(uint32_t id,uint32_t khz){for(unsigned i=0;i<OPERATING_CHANNELS.size();++i)if(OPERATING_CHANNELS[i]==khz&&id&&id<=0x07ffffffu)return int32_t((id<<4)|i);return 0;}
 inline uint32_t token_channel(int32_t value){uint32_t v=uint32_t(value);return value>0&&(v>>4)&&((v&15)<OPERATING_CHANNELS.size())?OPERATING_CHANNELS[v&15]:0;}
+inline int32_t profile_token(uint32_t id,const Phy &p){return id&&id<=32767&&phy_code(p)?int32_t((id<<15)|phy_code(p)):0;}
+inline Phy operation_phy(Operation op,int32_t value){Phy p;if(op>=Operation::ProfilePrepare&&op<=Operation::ProfileFinalize){if(value<=0||!(uint32_t(value)>>15)||!decode_phy(uint32_t(value)&0x7fff,p))p.khz=0;}else p.khz=token_channel(value);return p;}
 constexpr uint32_t CHANNEL_PHASE_MS=30000, CHANNEL_PREPARE_LEASE_MS=90000, CHANNEL_TRIAL_LEASE_MS=120000;
 struct Control { Mac target{}; uint32_t epoch=0, sequence=0; Operation op=Operation::None; int32_t value=0; };
 struct Receipt { Mac target{}; uint32_t epoch=0, sequence=0; uint8_t status=0; int8_t power=10; uint32_t interval=180; float rssi=NAN,snr=NAN; bool immediate=false; int8_t max_power=10; uint8_t hardware_max=10,profile=0; };
 inline bool valid_operation(Operation op,int32_t value){
- switch(op){case Operation::None:case Operation::Snapshot:case Operation::Ping:return value==0;case Operation::Power:return value>=-3&&value<=22;case Operation::Frequency:return value>0&&operating_channel(uint32_t(value));case Operation::ChannelPrepare:case Operation::ChannelCommit:case Operation::ChannelVerify:case Operation::ChannelFinalize:return token_channel(value)!=0;case Operation::Interval:return value>=int32_t(MIN_INTERVAL)&&value<=int32_t(MAX_INTERVAL);default:return false;}
+ switch(op){case Operation::None:case Operation::Snapshot:case Operation::Ping:return value==0;case Operation::Power:return value>=-3&&value<=22;case Operation::Frequency:return value>0&&operating_channel(uint32_t(value));case Operation::ChannelPrepare:case Operation::ChannelCommit:case Operation::ChannelVerify:case Operation::ChannelFinalize:return token_channel(value)!=0;case Operation::ProfilePrepare:case Operation::ProfileCommit:case Operation::ProfileVerify:case Operation::ProfileFinalize:return operation_phy(op,value).valid();case Operation::Interval:return value>=int32_t(MIN_INTERVAL)&&value<=int32_t(MAX_INTERVAL);default:return false;}
 }
 inline void put_float(Bytes &b,float f){uint32_t x;std::memcpy(&x,&f,4);put32(b,x);}
 inline float get_float(const uint8_t *p){uint32_t x=get32(p);float f;std::memcpy(&f,&x,4);return f;}
@@ -36,18 +38,19 @@ inline uint32_t retry_jitter(const Mac &mac,uint32_t epoch,uint32_t seq,unsigned
  uint32_t h=2166136261u;for(auto v:mac){h^=v;h*=16777619u;}
  h=(h^epoch)*16777619u;h=(h^seq)*16777619u;h=(h^attempt)*16777619u;return h%251u;
 }
-// Conservative rolling-hour duty budget for the fixed 868.3 MHz SF7 BW125 CR4/5 profile.
+// Conservative rolling-hour duty budget for the currently tuned PHY.
 // DurableAirtimeBudget checkpoints a conservative ceiling for this RAM ledger.
-inline uint32_t airtime_ms(size_t length){const int num=int(8*length)+16;return uint32_t(std::ceil((12.25+8+5*std::ceil(double(num)/28))*1.024))+10;}
+inline uint32_t airtime_ms(size_t length){return phy_airtime_ms(length);}
 struct AirtimeBudget {
- // Aggregate into one-minute buckets. A one-second guard covers airtime after
- // reservation (the fixed profile sends each frame in less than one second).
+ // Aggregate into one-minute buckets. Four seconds of guard cover the worst
+ // qualified transmission after reservation, including before a PHY change.
  struct Entry{uint32_t first=0,last=0,ms=0;};
+ Phy phy{};
  std::array<Entry,62> entries{};size_t head=0,count=0;uint32_t used=0,limit_ms=36000;
- void expire(uint32_t now){while(count&&uint32_t(now-entries[head].last)>=3601000u){used-=entries[head].ms;head=(head+1)%entries.size();--count;}}
+ void expire(uint32_t now){while(count&&uint32_t(now-entries[head].last)>=3604000u){used-=entries[head].ms;head=(head+1)%entries.size();--count;}}
  bool reserve(uint32_t now,size_t length){
   expire(now);
-  const auto cost=airtime_ms(length);
+  const auto cost=phy_airtime_ms(length,phy);
   if(used+cost>limit_ms)return false;
   if(count){auto &tail=entries[(head+count-1)%entries.size()];if(uint32_t(now-tail.first)<60000u){tail.last=now;tail.ms+=cost;used+=cost;return true;}}
   if(count==entries.size())return false;

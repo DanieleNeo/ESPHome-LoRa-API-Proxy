@@ -18,13 +18,14 @@ struct JoinMessage {
  uint32_t epoch=0,sequence=0;
  BootstrapProfile profile;
  bool scan=false; // Optional authenticated extension; legacy rendezvous frames are unchanged.
- uint32_t operating_khz=0; // Offer-only handoff from rendezvous to an existing operating network.
+ uint32_t operating_khz=0;
+ Phy operating_phy{}; // Offer-only handoff from rendezvous to an existing operating network.
 };
 inline bool valid_network(const std::string &n){return valid_id(n,true);}
 inline Bytes encode_join(const JoinMessage &m){
  Bytes b{uint8_t(m.kind)};if(!valid_network(m.network)||!putstr(b,m.network,31))return {};
  b.insert(b.end(),m.target.begin(),m.target.end());put32(b,m.epoch);put32(b,m.sequence);
- put32(b,m.profile.frequency);put32(b,m.profile.bandwidth);b.push_back(m.profile.sf);b.push_back(m.profile.cr);b.push_back(m.profile.preamble);if(m.scan)b.push_back(1);else if(m.operating_khz){b.push_back(2);put32(b,m.operating_khz);}return b;
+ put32(b,m.profile.frequency);put32(b,m.profile.bandwidth);b.push_back(m.profile.sf);b.push_back(m.profile.cr);b.push_back(m.profile.preamble);if(m.scan)b.push_back(1);else if(m.operating_khz){if(!m.operating_phy.fixed_modulation()){b.push_back(3);put32(b,phy_code(m.operating_phy));}else{b.push_back(2);put32(b,m.operating_khz);}}return b;
 }
 inline bool decode_join(const Bytes &b,JoinMessage &m){
  if(b.empty()||b[0]<1||b[0]>3)return false;
@@ -33,7 +34,8 @@ inline bool decode_join(const Bytes &b,JoinMessage &m){
  std::copy_n(b.begin()+p,6,out.target.begin());p+=6;out.epoch=get32(b.data()+p);p+=4;out.sequence=get32(b.data()+p);p+=4;
  out.profile.frequency=get32(b.data()+p);p+=4;out.profile.bandwidth=get32(b.data()+p);p+=4;
  out.profile.sf=b[p++];out.profile.cr=b[p++];out.profile.preamble=b[p++];
- if(p<b.size()){auto ext=b[p++];if(ext==1&&p==b.size())out.scan=true;else if(ext==2&&b.size()-p==4&&out.kind==JoinKind::Offer){out.operating_khz=get32(b.data()+p);if(!operating_channel(out.operating_khz))return false;}else return false;}
+ if(p<b.size()){auto ext=b[p++];if(ext==1&&p==b.size())out.scan=true;else if(ext==2&&b.size()-p==4&&out.kind==JoinKind::Offer){out.operating_khz=get32(b.data()+p);if(!operating_channel(out.operating_khz))return false;}else if(ext==3&&b.size()-p==4&&out.kind==JoinKind::Offer){if(!decode_phy(get32(b.data()+p),out.operating_phy))return false;out.operating_khz=out.operating_phy.khz;}else return false;}
+ if(out.operating_khz)out.operating_phy.khz=out.operating_khz;
  if(!out.profile.supported(out.scan))return false;
  if(out.kind==JoinKind::Request){if(out.target!=Mac{}||out.epoch||out.sequence)return false;}
  else if(out.target==Mac{}||!out.epoch||!out.sequence)return false;

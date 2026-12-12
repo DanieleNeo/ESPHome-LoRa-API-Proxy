@@ -1,6 +1,6 @@
-# ESPHome LoRa API Proxy — 0.5.1-rc3-fix1
+# ESPHome LoRa API Proxy — 0.5.1-rc4
 
-FIX1 corrects the native Select overload ambiguity in the gateway Radio Manager. Node firmware and protocol remain at RC3.
+RC4 adds coordinated modulation migration in RENDEZVOUS mode, PHY-aware airtime and timeouts, and initialized membership status. See [RC4 scope, controls and upgrade](docs/phy-migration-051-rc4.md).
 
 An experimental native ESPHome API proxy for radio-only devices. The first tested client is the Heltec Wireless Tracker. Home Assistant uses its standard ESPHome integration, without MQTT or custom HA code.
 
@@ -10,17 +10,17 @@ RC3 adds unanimous channel migration for all enrolled members (including a singl
 
 Selecting a different channel starts a bounded PREPARE / COMMIT / VERIFY / FINALIZE transaction. All registered nodes must participate; offline or unassociated members block migration, and a missing READY cannot initiate retuning. NVS is updated only after all members have verified the new channel. See [RC3 transaction design and limitations](docs/unanimous-migration-051-rc3.md) and [RC2 registry architecture](docs/multi-node-051-rc2.md).
 
-The 869.525 MHz field downlink failure is not resolved by RC3. See [RF investigation](docs/rf-investigation-869525.md) and [site survey roadmap](docs/site-survey-roadmap.md). The user reported that RC2 compiled; multi-node target integration remains pending. ESPHome 2026.11.x uses synchronous TX.
+The 869.525 MHz field downlink failure is not resolved by RC4. See [RF investigation](docs/rf-investigation-869525.md) and [site survey roadmap](docs/site-survey-roadmap.md). RC3-FIX1 was compiled and single-node migration tested by the user; multi-node target integration remains pending. ESPHome 2026.11.x uses synchronous TX.
 
 Copy `proxy.yaml` and `tracker.yaml` from the repository (or adapt them); no required packages. `*.local.yaml` are local development variants. `packages/` are optional legacy examples. Use `external_components` with a pinned Git ref for stable deployments; `refresh: always` while testing. Existing installations must keep their actual IP/fallback AP configuration. `secrets.example.yaml` lists required values. Never commit actual secrets.
 
 ## Custom devices
 
-Declare your own sensors, GPIO, automations, displays and network settings in each YAML. The gateway has no list of remote sensors. The node still explicitly maps 1–16 numeric sensors in `lora_api_node.sensors`, and the full descriptor snapshot must fit 639 bytes before the modern marker. Names, device classes, units and stable object IDs remain explicit. Automatic sensor enumeration and other entity types are planned, not implemented. The native SX126x YAML describes the common bootstrap PHY. The radio manager offers a runtime channel selector within the qualified frequency plan and independently configurable local TX power. Both nodes validate their own channel allowlists. Frequency-only migration is implemented; bandwidth, SF, CR and preamble remain fixed, as do the conservative shared airtime and power caps. Up to eight nodes can enroll and participate in the unanimous transaction. The eight-node resource and RF capacity are not yet qualified.
+Declare your own sensors, GPIO, automations, displays and network settings in each YAML. The gateway has no list of remote sensors. The node still explicitly maps 1–16 numeric sensors in `lora_api_node.sensors`, and the full descriptor snapshot must fit 639 bytes before the modern marker. Names, device classes, units and stable object IDs remain explicit. Automatic sensor enumeration and other entity types are planned, not implemented. The native SX126x YAML describes the common bootstrap PHY. The radio manager offers a runtime channel selector within the qualified frequency plan and independently configurable local TX power. Both nodes validate their own channel allowlists. RC4 adds SF7–9, BW125/250, CR4/5–4/8 and preamble 8–32 in RENDEZVOUS mode. SCAN retains fixed modulation; shared airtime and power caps remain conservative. Up to eight nodes can enroll and participate in the unanimous transaction. The eight-node resource and RF capacity are not yet qualified.
 
 ## Tests
 
-`python tests/run_host_tests.py` (C++17 compiler) and `python tests/check_distribution.py` (PyYAML). These test codec, reassembly, descriptor/compact telemetry, control messages, duplicate guard, airtime budget, protocol discovery lifecycle with a fake mDNS backend, staged profiles and a fake radio backend, and structural YAML equivalence. No target firmware build or multicast test is performed by these scripts. Run `python tests/test_policy.py` for RF policy rules, and optionally `python tests/run_transport_sim.py` on Linux with g++ and OpenSSL development headers for the actual gateway/node C++ over simulated radio and NVS. See the 0.5.1-rc1 qualification guide for limitations.
+`python tests/run_host_tests.py` (C++17 compiler) and `python tests/check_distribution.py` (PyYAML). These test codec, reassembly, descriptor/compact telemetry, control messages, duplicate guard, airtime budget, protocol discovery lifecycle with a fake mDNS backend, staged profiles and a fake radio backend, and structural YAML equivalence. No target firmware build or multicast test is performed by these scripts. Run `python tests/test_policy.py` for RF policy rules, and optionally `python tests/run_transport_sim.py` on Linux with g++ and OpenSSL development headers for the actual gateway/node C++ over simulated radio and NVS. See the RC4 qualification guide for current limitations.
 
 See `docs/protocol.md`, `docs/distribution.md`, `docs/discovery.md` and `docs/roadmap.md`.
 

@@ -1,3 +1,10 @@
+# 0.5.1-rc4 — Qualified shared PHY migration
+
+- Extend unanimous transactions to frequency, SF7–9, BW125/250, CR4/5–4/8 and preamble 8–32 in RENDEZVOUS mode; separate operation codes and atomic persisted PHY, authenticated full-profile handoff.
+- Preserve automatic frequency Select and independent local power. Stage modulation and apply once; return-to-bootstrap restores the full PHY. Initialize membership action status without changing entity identity.
+- PHY-aware durable airtime and longer receipt/ACK/transaction deadlines when needed; no increase of policy caps. SCAN explicitly remains fixed-modulation until a finite shared scan catalog is implemented.
+- Host regression and three-node simulated PHY qualification on both backends. ESPHome/ESP-IDF compilation and actual RF qualification pending. See `docs/phy-migration-051-rc4.md`.
+
 # 0.5.1-rc3-fix1 — ESPHome Select compilation fix
 
 - Explicitly publish `size_t{0}` for the member selector during setup and after a removal request. ESPHome 2026.11.3 also provides string and pointer overloads; literal `0` is ambiguous.

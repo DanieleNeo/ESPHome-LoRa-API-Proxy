@@ -26,6 +26,9 @@ class LoraApiGateway : public Component {
   void set_radio(sx126x::SX126x *r){radio_=r;}
   void set_policy(int cap,uint32_t duty){(void)cap;budget_.limit_ms=duty;}
   bool request_channel(uint32_t khz);
+  bool request_profile(const lora_api_wire::Phy &p);
+  lora_api_wire::Phy active_phy()const{return active_phy_;}
+  bool scan_mode()const{return scan_discovery_;}
   bool forget_node(unsigned slot);
   std::string member_identity(unsigned slot)const;
   std::string membership_summary()const;
@@ -69,6 +72,9 @@ class LoraApiGateway : public Component {
   void group_end(bool success);
   void restore_channel_preference();
   bool save_channel_preference(uint32_t khz);
+  bool tune(const lora_api_wire::Phy &p);
+  lora_api_wire::Phy active_phy_{}, previous_phy_{}, requested_phy_{}, preferred_phy_{};
+  bool profile_transaction_=false;
   uint16_t channel_mask_=lora_api_wire::ALL_CHANNELS;
   uint32_t active_channel_=lora_api_wire::BOOTSTRAP_KHZ,requested_channel_=0,channel_deadline_=0;
   bool channel_trial_=false;

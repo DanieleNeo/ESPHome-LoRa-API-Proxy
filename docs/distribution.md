@@ -1,5 +1,7 @@
 # Git distribution 0.3.0
 
+> Current release: [RC4 shared PHY migration](phy-migration-051-rc4.md).
+
 > For the latest upgrade sequence, see [0.5.1-rc3](unanimous-migration-051-rc3.md).
 
 The repository supplies reusable external components, not mandatory firmware packages. The two root YAML examples are complete and editable; only `external_components` points to Git. `proxy.local.yaml` and `tracker.local.yaml` use the same firmware configuration with local components. Existing package files remain for users who choose to import them; they are not required and are not the canonical examples.

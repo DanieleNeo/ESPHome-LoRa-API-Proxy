@@ -16,7 +16,7 @@ void LoraApiNode::setup(){
  nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READONLY,&h)==ESP_OK){uint32_t val=0;if(nvs_get_u32(h,"settings",&val)==ESP_OK){int32_t p=int32_t(val&255)-3;uint32_t t=val>>8;if(valid_operation(Operation::Power,p)&&p<=max_power_&&t>=MIN_INTERVAL&&t<=MAX_INTERVAL){power_=int8_t(p);interval_=t;}}nvs_close(h);}
  radio_->set_rx_start(true);radio_->set_pa_power(power_);radio_->configure();
  if(radio_->is_failed()){mark_failed();return;}
- next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.5.1-rc3 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
+ next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.5.1-rc4 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
 }
 // Store interval and power together in one committed NVS value to avoid partially saved settings.
 bool LoraApiNode::save_settings(int8_t power,uint32_t interval){nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READWRITE,&h)!=ESP_OK)return false;auto e=nvs_set_u32(h,"settings",(interval<<8)|uint32_t(int(power)+3));if(e==ESP_OK)e=nvs_commit(h);nvs_close(h);return e==ESP_OK;}
@@ -50,24 +50,24 @@ void LoraApiNode::receive_packet(const std::vector<uint8_t>&packet,float rssi,fl
   // Retune only after the authenticated receipt has actually left the radio.
   // A lost receipt leaves the gateway on the old channel; the trial expires
   // and the node returns to rendezvous rather than stranding itself.
-  if(!immediate||!discovery_enabled_||!join_verified_||channel_trial_||pending_channel_||migration_token_||waiting_||!channel_allowed(uint32_t(c.value),channel_mask_))status=1;
-  else if(uint32_t(c.value)!=active_channel_)pending_channel_=uint32_t(c.value);
+  if(!immediate||!discovery_enabled_||!join_verified_||!active_phy_.fixed_modulation()||channel_trial_||pending_channel_||migration_token_||waiting_||!channel_allowed(uint32_t(c.value),channel_mask_))status=1;
+  else if(uint32_t(c.value)!=active_channel_){pending_channel_=uint32_t(c.value);pending_phy_=Phy{};pending_phy_.khz=pending_channel_;}
  }
- else if(c.op==Operation::ChannelPrepare){
+ else if((c.op==Operation::ChannelPrepare||c.op==Operation::ProfilePrepare)){
   // Prepare changes no radio setting. A subsequent commit must carry the same token.
-  if(!immediate||!discovery_enabled_||!join_verified_||channel_trial_||pending_channel_||migration_committed_||!channel_allowed(token_channel(c.value),channel_mask_))status=1;
-  else {migration_token_=c.value;migration_lease_=now+CHANNEL_PREPARE_LEASE_MS;migration_verified_=false;}
+  if(!immediate||!discovery_enabled_||!join_verified_||channel_trial_||pending_channel_||migration_committed_||(!operation_phy(c.op,c.value).valid(channel_mask_)||(scan_discovery_&&!operation_phy(c.op,c.value).fixed_modulation())))status=1;
+  else {migration_token_=c.value;migration_lease_=now+CHANNEL_PREPARE_LEASE_MS+(c.op==Operation::ProfilePrepare?60000u:0u);migration_verified_=false;}
  }
- else if(c.op==Operation::ChannelCommit){
-  if(!immediate||!migration_token_||migration_token_!=c.value||migration_committed_||deadline_reached(now,migration_lease_)||!channel_allowed(token_channel(c.value),channel_mask_))status=1;
-  else {migration_committed_=true;migration_lease_=now+CHANNEL_TRIAL_LEASE_MS;pending_channel_=token_channel(c.value);}
+ else if((c.op==Operation::ChannelCommit||c.op==Operation::ProfileCommit)){
+  if(!immediate||!migration_token_||migration_token_!=c.value||migration_committed_||deadline_reached(now,migration_lease_)||(!operation_phy(c.op,c.value).valid(channel_mask_)||(scan_discovery_&&!operation_phy(c.op,c.value).fixed_modulation())))status=1;
+  else {migration_committed_=true;migration_lease_=now+CHANNEL_TRIAL_LEASE_MS+(c.op==Operation::ProfileCommit?60000u:0u);pending_phy_=operation_phy(c.op,c.value);pending_channel_=pending_phy_.khz;}
  }
- else if(c.op==Operation::ChannelVerify){
-  if(!immediate||!migration_committed_||migration_token_!=c.value||!channel_trial_||active_channel_!=token_channel(c.value))status=1;
+ else if((c.op==Operation::ChannelVerify||c.op==Operation::ProfileVerify)){
+  if(!immediate||!migration_committed_||migration_token_!=c.value||!channel_trial_||active_phy_!=operation_phy(c.op,c.value))status=1;
   else migration_verified_=true;
  }
- else if(c.op==Operation::ChannelFinalize){
-  if(!immediate||!migration_committed_||!migration_verified_||migration_token_!=c.value||active_channel_!=token_channel(c.value))status=1;
+ else if((c.op==Operation::ChannelFinalize||c.op==Operation::ProfileFinalize)){
+  if(!immediate||!migration_committed_||!migration_verified_||migration_token_!=c.value||active_phy_!=operation_phy(c.op,c.value))status=1;
   else {migration_token_=0;migration_committed_=migration_verified_=channel_trial_=false;force_full_=true;
    // Stagger post-commit descriptors; do not contend with remaining finalization receipts.
    next_snapshot_=now+5000+20*retry_jitter(mac_,boot_,h.seq,0);ESP_LOGI(TAG,"Network channel finalized: %u kHz",unsigned(active_channel_));}
@@ -83,7 +83,7 @@ void LoraApiNode::receive_packet(const std::vector<uint8_t>&packet,float rssi,fl
 // A new search invalidates old session keys and all pending receipts. Do not
 // reuse an old challenge or allow standalone commands before a new association.
 void LoraApiNode::restart_discovery(uint32_t now){
- if(!scan_discovery_&&active_channel_!=BOOTSTRAP_KHZ)channel_recover_=true;
+ if(!scan_discovery_&&active_phy_!=Phy{})channel_recover_=true;
  scan_advance_=false;
  pending_channel_=0;channel_switch_ready_=false;channel_trial_=false;
  migration_token_=0;migration_committed_=migration_verified_=false;join_handoff_=0;
@@ -99,9 +99,9 @@ void LoraApiNode::receive_offer(const Bytes &packet){
  if(!parse_header(packet,h)||h.version!=DISCOVERY_VERSION||h.count!=1||
     !discovery_key(key_,h.mac,true,k)||!unseal(k,packet,h,raw)||!decode_join(raw,m)||
     m.kind!=JoinKind::Offer||m.network!=network_||m.scan!=scan_discovery_||m.profile.frequency!=(scan_discovery_?active_channel_*1000u:868300000u)||!refers_to(m,request_header_))return;
- if(m.operating_khz&&!channel_allowed(m.operating_khz,channel_mask_))return;
+ if(m.operating_khz&&!m.operating_phy.valid(channel_mask_))return;
  if(!association_.derive(key_,request_header_,h,network_))return;
- join_handoff_=m.operating_khz;
+ join_handoff_=m.operating_khz;handoff_phy_=m.operating_phy;
  if(control_seq_==UINT32_MAX){mark_failed();return;}
  JoinMessage confirm;confirm.kind=JoinKind::Confirm;confirm.network=network_;
  confirm.target=h.mac;confirm.epoch=h.boot;confirm.sequence=h.seq;confirm.scan=scan_discovery_;if(confirm.scan)confirm.profile.frequency=active_channel_*1000u;
@@ -117,7 +117,7 @@ void LoraApiNode::pump_discovery(uint32_t now){
  if(join_state_==JoinState::Search&&join_packet_.empty()){
   if(scan_advance_){
    auto next=next_scan_channel(active_channel_,channel_mask_);
-   if(!next||!tune_channel(radio_,next)){join_due_=now+1000;return;}
+   if(!next||!tune(Phy{next})){join_due_=now+1000;return;}
    active_channel_=next;scan_advance_=false;ESP_LOGD(TAG,"Discovery scan: %u kHz",unsigned(active_channel_));
   }
   if(control_seq_==UINT32_MAX){mark_failed();return;}
@@ -141,33 +141,34 @@ void LoraApiNode::finish_tx(){
   // The first session-encrypted descriptor and its ACK complete the proof
   // that the gateway actually received our confirmation.
   join_state_=JoinState::Associated;next_snapshot_=millis()+500;
-  if(join_handoff_&&join_handoff_!=active_channel_){pending_channel_=join_handoff_;channel_switch_ready_=true;switch_due_=millis()+500;}join_handoff_=0;
+  if(join_handoff_&&handoff_phy_!=active_phy_){pending_phy_=handoff_phy_;pending_channel_=join_handoff_;channel_switch_ready_=true;switch_due_=millis()+500;}join_handoff_=0;
   ESP_LOGI(TAG,"Join confirmation sent; awaiting first snapshot ACK");
  }else if(kind==TxKind::Snapshot){
   ESP_LOGD(TAG,"Snapshot %u part %u/%u radio result %d",unsigned(seq_),unsigned(part_+1),unsigned(count_),result);
-  ++part_;if(part_>=count_){sending_=false;waiting_=true;ack_deadline_=millis()+8500;}else next_part_=millis()+2000;
+  ++part_;if(part_>=count_){sending_=false;waiting_=true;ack_deadline_=millis()+8500+std::max(phy_airtime_ms(54,active_phy_),airtime_ms(54))-airtime_ms(54);}else next_part_=millis()+2000;
  }else if(kind==TxKind::CommandReceipt){ESP_LOGD(TAG,"Command receipt radio result %d",result);
    if(pending_channel_){if(result==0){channel_switch_ready_=true;switch_due_=millis()+500;}else if(!migration_committed_)pending_channel_=0;}
  }
  else if(kind==TxKind::Receipt){ESP_LOGD(TAG,"Receipt radio result %d",result);}
 }
+bool LoraApiNode::tune(const Phy &p){if(!tune_phy(radio_,p))return false;active_phy_=p;budget_.phy=p;return true;}
 bool LoraApiNode::pump_channel(uint32_t now){
  if(migration_token_&&!migration_committed_&&deadline_reached(now,migration_lease_))migration_token_=0;
  if(migration_committed_&&deadline_reached(now,migration_lease_)){restart_discovery(now);return true;}
  if(migration_committed_&&channel_trial_&&!migration_verified_&&trial_rearm_due_&&deadline_reached(now,trial_rearm_due_)&&tx_.ready(radio_)){
   trial_rearm_due_=0;
-  if(!tune_channel(radio_,active_channel_)){restart_discovery(now);return true;}
+  if(!tune(active_phy_)){restart_discovery(now);return true;}
   ESP_LOGW(TAG,"Trial VERIFY absent; radio reconfigured on %u kHz",unsigned(active_channel_));
  }
  if(channel_trial_&&deadline_reached(now,channel_deadline_)){ESP_LOGW(TAG,"Channel trial expired; restarting %s discovery",scan_discovery_?"SCAN":"RENDEZVOUS");restart_discovery(now);}
  if(channel_recover_){
   if(!tx_.ready(radio_))return true;
-  if(!tune_channel(radio_,BOOTSTRAP_KHZ)){ESP_LOGE(TAG,"Bootstrap retune failed");return true;}
+  if(!tune(Phy{})){ESP_LOGE(TAG,"Bootstrap retune failed");return true;}
   active_channel_=BOOTSTRAP_KHZ;channel_recover_=false;return true;
  }
  if(!channel_switch_ready_)return false;
  if(!deadline_reached(now,switch_due_)||!tx_.ready(radio_))return true;
- if(!tune_channel(radio_,pending_channel_)){restart_discovery(now);channel_recover_=!scan_discovery_;return true;}
+ if(!tune(pending_phy_)){restart_discovery(now);channel_recover_=!scan_discovery_;return true;}
  active_channel_=pending_channel_;pending_channel_=0;channel_switch_ready_=false;
  channel_trial_=true;channel_deadline_=migration_committed_?migration_lease_:now+MIGRATION_TRIAL_MS;trial_rearm_due_=now+8000;
  waiting_=sending_=receipt_pending_=command_receipt_pending_=false;force_full_=true;
@@ -200,7 +201,7 @@ void LoraApiNode::loop(){
   if(channel_trial_&&retry_==1&&radio_idle(radio_)){
    // Legacy configure() resets the chip and re-enters continuous RX. Retry once
    // without changing keys or frequency; this is a recovery attempt, not proof of an RF fault.
-   if(!tune_channel(radio_,active_channel_)){restart_discovery(now);return;}
+   if(!tune(active_phy_)){restart_discovery(now);return;}
    ESP_LOGW(TAG,"Trial ACK absent; radio reconfigured on %u kHz",unsigned(active_channel_));
   }
   part_=0;sending_=true;next_part_=now+retry_jitter(mac_,boot_,seq_,retry_);ESP_LOGW(TAG,"Snapshot %u ACK timeout; retry %u",unsigned(seq_),retry_);}else {ESP_LOGW(TAG,"Snapshot %u unacknowledged; next transmission includes descriptor",unsigned(seq_));force_full_=true;next_snapshot_=now+15000;if(discovery_enabled_){restart_discovery(now);return;}}}
@@ -225,5 +226,5 @@ void LoraApiNode::loop(){
  if(!budget_.reserve(now,packet.size())){ESP_LOGW(TAG,"Snapshot duty budget exhausted");sending_=false;return;}
  if(tx_.start(radio_,packet)){tx_kind_=TxKind::Snapshot;finish_tx();}else next_part_=now+100;
 }
-void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.5.1-rc3: %s (%u numeric sensors), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s",discovery_enabled_?"enabled":"legacy",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str());}
+void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.5.1-rc4: %s (%u numeric sensors), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s",discovery_enabled_?"enabled":"legacy",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str());}
 }

@@ -1,5 +1,7 @@
 # 0.3.0 Gateway radio control
 
+> Current release: [RC4 shared PHY migration](phy-migration-051-rc4.md).
+
 > For the current channel controls, see [0.5.1-rc3 unanimous migration](unanimous-migration-051-rc3.md). For the 0.4.1 policy and configurable TX limits, see [Immediate commands and RF policy](immediate-commands.md). The description below is the original 0.3.0 design.
 
 ## Scope

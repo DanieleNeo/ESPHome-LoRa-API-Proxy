@@ -28,7 +28,7 @@ int main(){
  assert(decode_receipt(encode_receipt(r),out)&&!out.immediate&&out.max_power==10);
  r.immediate=true;r.max_power=23;assert(!decode_receipt(encode_receipt(r),out));
  AirtimeBudget b;b.limit_ms=1000;unsigned n=0;while(b.reserve(100,194))++n;assert(n>0&&b.used<=1000);
- assert(b.reserve(3601100,194));b.limit_ms=3600000;for(int i=0;i<1000;++i)assert(b.reserve(3601100,194));
+ assert(b.reserve(3604100,194));b.limit_ms=3600000;for(int i=0;i<1000;++i)assert(b.reserve(3604100,194));
  p::Node virtual_node;p::init_controls(virtual_node);virtual_node.bidirectional=true;
  auto legacy=p::entities(virtual_node);virtual_node.immediate=true;virtual_node.max_power=22;
  auto modern=p::entities(virtual_node);assert(modern.size()==legacy.size()+2);

@@ -33,7 +33,8 @@ static Operation drop_multi_op=Operation::None;static int drop_multi_slot=-1;sta
 static std::array<Operation,8> multi_last_op{};
 static Bytes last_command,first_full_snapshot,old_offer,old_confirm,old_request,associated_snapshot;
 static unsigned join_requests=0,join_offers=0,join_confirms=0,drop_join_confirm=0,drop_join_offer=0;
-struct Frame {sx126x::SX126x *source;Bytes packet;uint32_t due;uint32_t frequency;};
+static Phy radio_phy(const sx126x::SX126x &r){return {r.frequency/1000u,uint16_t(r.bw==sx126x::SX126X_BW_125000?125:250),r.sf,uint8_t(r.cr+4),uint8_t(r.preamble)};}
+struct Frame {sx126x::SX126x *source;Bytes packet;uint32_t due;uint32_t frequency;Phy phy;};
 static std::deque<Frame> air;
 uint32_t esphome::millis(){return clock_ms;}
 void mock_log(const char*,const char*,...){}
@@ -46,9 +47,9 @@ int nvs_commit(nvs_handle_t){return ESP_OK;}void nvs_close(nvs_handle_t h){nvs_h
 int nvs_get_blob(nvs_handle_t h,const char *k,void *v,size_t *len){auto it=nvs_blobs.find(nvs_handles.at(h)+"/"+k);if(it==nvs_blobs.end())return ESP_ERR_NVS_NOT_FOUND;if(*len<it->second.size())return ESP_FAIL;*len=it->second.size();std::memcpy(v,it->second.data(),*len);return ESP_OK;}
 int nvs_set_blob(nvs_handle_t h,const char *k,const void *v,size_t len){if(fail_nvs_writes)return ESP_FAIL;auto p=static_cast<const uint8_t*>(v);nvs_blobs[nvs_handles.at(h)+"/"+k]=Bytes(p,p+len);return ESP_OK;}
 #if LAP_NATIVE_ASYNC
-sx126x::SX126xError sx126x::SX126x::start_transmit_async(SX126xTransmitListener *l,const uint8_t *data,size_t size,uint32_t){if(listener||receiving||reject_once){reject_once=false;return SX126xError::SX126X_ERROR_BUSY;}listener=l;air.push_back({this,Bytes(data,data+size),clock_ms+airtime_ms(size),frequency});return SX126xError::SX126X_ERROR_NONE;}
+sx126x::SX126xError sx126x::SX126x::start_transmit_async(SX126xTransmitListener *l,const uint8_t *data,size_t size,uint32_t){if(listener||receiving||reject_once){reject_once=false;return SX126xError::SX126X_ERROR_BUSY;}listener=l;air.push_back({this,Bytes(data,data+size),clock_ms+phy_airtime_ms(size,radio_phy(*this)),frequency,radio_phy(*this)});return SX126xError::SX126X_ERROR_NONE;}
 #else
-sx126x::SX126xError sx126x::SX126x::transmit_packet(const uint8_t *data,size_t size){air.push_back({this,Bytes(data,data+size),clock_ms+airtime_ms(size),frequency});return sx126x::SX126xError::NONE;}
+sx126x::SX126xError sx126x::SX126x::transmit_packet(const uint8_t *data,size_t size){air.push_back({this,Bytes(data,data+size),clock_ms+phy_airtime_ms(size,radio_phy(*this)),frequency,radio_phy(*this)});return sx126x::SX126xError::NONE;}
 #endif
 void mbedtls_gcm_init(mbedtls_gcm_context *c){*c={};}void mbedtls_gcm_free(mbedtls_gcm_context*){}
 int mbedtls_gcm_setkey(mbedtls_gcm_context *c,int,const uint8_t *k,unsigned bits){if(bits!=256)return -1;std::copy_n(k,32,c->key.begin());return 0;}
@@ -103,7 +104,7 @@ static void step(Gateway &g,Node &n,sx126x::SX126x &gr,sx126x::SX126x &nr,uint32
    // Half-duplex radio cannot deliver while the destination is transmitting.
    auto *destination=f.source==&gr?&nr:&gr;if(destination->is_transmitting())continue;
 #endif
-   if(f.frequency!=(f.source==&gr?nr.frequency:gr.frequency))continue;
+   if(f.phy!=radio_phy(f.source==&gr?nr:gr))continue;
    if(f.source==&gr){Key k;Bytes b;Control c;
     if(h.version==DISCOVERY_VERSION){++join_offers;if(old_offer.empty())old_offer=f.packet;if(drop_join_offer){--drop_join_offer;continue;}n.receive_packet(f.packet,-93,9);continue;}
     if(g.session().valid)k=g.session().down;else assert(control_key(key,h.mac,true,k));
@@ -134,7 +135,7 @@ static void multi_step(Gateway &g,sx126x::SX126x &gr,std::vector<SimPeer> &nodes
 #if LAP_NATIVE_ASYNC
    auto *listener=f.source->listener;assert(listener);f.source->listener=nullptr;listener->on_transmit_complete(sx126x::SX126xError::SX126X_ERROR_NONE);
 #endif
-   if(f.source==&gr){for(auto &n:nodes){if(!n.enabled||n.radio->frequency!=f.frequency)continue;
+   if(f.source==&gr){for(auto &n:nodes){if(!n.enabled||radio_phy(*n.radio)!=f.phy)continue;
 #if LAP_NATIVE_ASYNC
     if(n.radio->is_transmitting())continue;
 #endif
@@ -143,7 +144,7 @@ static void multi_step(Gateway &g,sx126x::SX126x &gr,std::vector<SimPeer> &nodes
      multi_last_op[slot]=c.op;if(!drop_multi_receipt&&int(slot)==drop_multi_slot&&c.op==drop_multi_op)continue;
     }
     device_namespace=n.ns;n.node->receive_packet(f.packet,-91,10);}}
-   else if(f.frequency==gr.frequency){
+   else if(f.phy==radio_phy(gr)){
 #if LAP_NATIVE_ASYNC
     if(gr.is_transmitting())continue;
 #endif
@@ -242,6 +243,40 @@ static void test_transaction_restart(const Key &key,bool scan,bool after_commit)
  std::cout<<"PASS: "<<(scan?"SCAN":"RENDEZVOUS")<<" new peers on operating channel and gateway reboot "<<(after_commit?"after":"before")<<" durable migration decision\n";
  fake_mac={1,2,3,4,5,6};
 }
+static void test_phy_migration(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();
+ sx126x::SX126x gr,r0,r1,r2;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");
+ Node n0,n1,n2;sensor::Sensor s0,s1,s2;s0.state=1;s1.state=2;s2.state=3;std::vector<SimPeer> nodes;
+ auto enroll=[&](Node &n,sx126x::SX126x &radio,sensor::Sensor &sensor,const Mac &mac,const char *name){
+  fake_mac=mac;device_namespace=std::string(name)+"/";n.init(&radio,key,&sensor,true,"home",name);nodes.push_back({&n,&radio,device_namespace});device_namespace.clear();multi_step(g,gr,nodes,100000);
+ };
+ enroll(n0,r0,s0,Mac{1,2,3,4,5,31},"phy-a");enroll(n1,r1,s1,Mac{1,2,3,4,5,32},"phy-b");
+ assert(g.online_nodes()==2);
+ const Phy slow{868300,125,9,8,32},wide{868300,250,8,6,16};
+ assert(!g.request_profile(Phy{869525,250,7,5,8}));
+ lora_radio_ctrl::LoraRadio manager;manager.set_radio(&gr);manager.set_gateway(&g);manager.setup();
+ manager.control(2,9);manager.control(3,8);manager.control(4,32);assert(!g.migrating());manager.press(5);assert(g.migrating());multi_step(g,gr,nodes,22000);manager.loop();
+ assert(!g.migrating()&&g.active_phy()==slow&&radio_phy(r0)==slow&&radio_phy(r1)==slow);
+ g.power_at(0,8);multi_step(g,gr,nodes,4000);assert(n0.power()==8&&radio_phy(r0)==slow);
+ enroll(n2,r2,s2,Mac{1,2,3,4,5,33},"phy-c");assert(g.online_nodes()==3&&radio_phy(r2)==slow);
+ // New operation numbers ensure old clients cannot misinterpret a packed PHY as a frequency-only token.
+ assert(g.request_profile(wide));multi_step(g,gr,nodes,30000);
+ assert(!g.migrating()&&g.active_phy()==wide&&radio_phy(r0)==wide&&radio_phy(r1)==wide&&radio_phy(r2)==wide);
+ drop_multi_slot=2;drop_multi_op=Operation::ProfileVerify;drop_multi_receipt=false;
+ assert(g.request_profile(slow));multi_step(g,gr,nodes,35000);
+ assert(!g.migrating()&&g.active_phy()==wide);
+ drop_multi_slot=-1;drop_multi_op=Operation::None;multi_step(g,gr,nodes,400000);
+ assert(g.online_nodes()==3&&radio_phy(r0)==wide&&radio_phy(r1)==wide&&radio_phy(r2)==wide);
+ sx126x::SX126x fresh;Gateway recovered;recovered.init(&fresh,key,2);recovered.set_discovery(true,true,"home");
+ assert(recovered.active_phy()==wide&&recovered.registered_nodes()==3);
+ for(auto &peer:nodes){peer.node->force_snapshot();}
+ multi_step(recovered,fresh,nodes,400000);
+ assert(recovered.online_nodes()==3&&radio_phy(r0)==wide&&radio_phy(r1)==wide&&radio_phy(r2)==wide);
+ assert(recovered.request_profile(Phy{}));multi_step(recovered,fresh,nodes,30000);
+ assert(!recovered.migrating()&&recovered.active_phy()==Phy{}&&radio_phy(r0)==Phy{}&&radio_phy(r1)==Phy{}&&radio_phy(r2)==Phy{});
+ std::cout<<"PASS: three-node shared PHY migration, same-frequency SF/BW/CR/preamble changes, rendezvous handoff, failed VERIFY rollback, durable restore and bootstrap return\n";
+ fake_mac={1,2,3,4,5,6};
+}
 int main(){
  Key key{};key.fill(42);sx126x::SX126x gr,nr;sensor::Sensor sensor;sensor.state=3.8f;Gateway g;Node n;g.init(&gr,key,1);n.init(&nr,key,&sensor);
  step(g,n,gr,nr,18000,key);assert(g.state().online&&g.state().immediate&&g.state().max_power==14&&g.state().power.value==10);
@@ -284,7 +319,7 @@ int main(){
  fresh.deny_airtime();const auto before_budget=command_tx;fresh.ping();step(fresh,rebooted,gr,nr,1000,key);assert(command_tx==before_budget&&fresh.state().command_status=="Duty budget exhausted");
  // Durable budget reserves before TX and carries debt through a reboot, even without RTC.
  DurableAirtimeBudget budget;budget.limit_ms=1000;assert(budget.restore("test_air",10));assert(budget.reserve(10,194));
- DurableAirtimeBudget reboot_budget;reboot_budget.limit_ms=1000;assert(reboot_budget.restore("test_air",20));assert(!reboot_budget.reserve(20,194));assert(reboot_budget.reserve(3601020,194));
+ DurableAirtimeBudget reboot_budget;reboot_budget.limit_ms=1000;assert(reboot_budget.restore("test_air",20));assert(!reboot_budget.reserve(20,194));assert(reboot_budget.reserve(3604020,194));
  DurableAirtimeBudget broken;assert(broken.restore("test_fail",0));fail_nvs_writes=true;assert(!broken.reserve(0,194));fail_nvs_writes=false;assert(broken.reserve(0,194));
  SnapshotWatermark watermark;assert(watermark.restore());Header latest{fake_mac,99,1,0,1};fail_nvs_writes=true;assert(!watermark.commit(latest));fail_nvs_writes=false;assert(watermark.commit(latest));SnapshotWatermark restored;assert(restored.restore()&&!restored.allows(latest));latest.seq++;assert(restored.allows(latest));
  // Independent association tests use clean simulated NVS (fresh deployment).
@@ -338,7 +373,8 @@ int main(){
  lora_radio_ctrl::LoraRadio manager;lora_radio_ctrl::ProfileChannel picker(&manager);
  lora_radio_ctrl::ProfileMember member_picker(&manager);
  manager.set_radio(&gr2);manager.set_gateway(&channel_gateway);manager.set_channel_select(&picker);
- manager.set_member_select(&member_picker);manager.setup();assert(picker.published==4&&member_picker.published==0);
+ text_sensor::TextSensor membership_action;manager.set_member_action_sensor(&membership_action);
+ manager.set_member_select(&member_picker);manager.setup();assert(picker.published==4&&member_picker.published==0&&membership_action.published=="Idle - No membership action");
  const auto member_identity=channel_gateway.member_identity(0);assert(!member_identity.empty());
  manager.choose_member(1);assert(member_picker.published==1);
  manager.press(4); // Online member must not be removed; selection returns to None.
@@ -377,6 +413,7 @@ int main(){
  scan_node.set_scan_discovery(true);scan_node.init(&snr,key,&sensor,true);
  expect_gateway_frequency=869525000;step(scan_gw,scan_node,sgr,snr,100000,key);expect_gateway_frequency=0;
  assert(scan_gw.radio_associated()&&scan_gw.state().immediate&&snr.frequency==869525000);
+ assert(!scan_gw.request_profile(Phy{869525,125,8,5,8})&&!scan_gw.migrating());
  scan_gw.ping();step(scan_gw,scan_node,sgr,snr,2000,key);assert(scan_gw.state().command_status.find("Confirmed")==0);
  assert(scan_gw.request_channel(868500));step(scan_gw,scan_node,sgr,snr,12000,key);
  assert(scan_gw.active_channel()==868500&&scan_gw.preferred_channel()==868500&&snr.frequency==868500000);
@@ -411,7 +448,7 @@ int main(){
  j.scan=false;assert(!decode_join(encode_join(j),decoded));
  j.profile.frequency=868300000;j.profile.sf=12;assert(!decode_join(encode_join(j),decoded));
  std::cout<<"PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile\n";
- test_multi(key,false);test_multi(key,true);
+ test_multi(key,false);test_multi(key,true);test_phy_migration(key);
  test_transaction_restart(key,false,false);test_transaction_restart(key,false,true);test_transaction_restart(key,true,false);test_transaction_restart(key,true,true);
  std::cout<<"PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection\n";
  std::cout<<"PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend "<<RadioTx::mode()<<"\n";

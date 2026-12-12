@@ -19,7 +19,7 @@ class DurableAirtimeBudget : public AirtimeBudget {
   }
   bool reserve(uint32_t now,size_t length) {
     if(!ready_)return false;
-    expire(now);const uint32_t cost=airtime_ms(length);
+    expire(now);const uint32_t cost=phy_airtime_ms(length,phy);
     if(cost>limit_ms||used>limit_ms-cost)return false;
     const uint32_t need=used+cost;
     // Never transmit before the durable ceiling includes this transmission.
