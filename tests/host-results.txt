@@ -1,7 +1,5 @@
 PASS: GNSS fix guard, codec, malformed/truncated data, duplicate IDs, header/nonce, reassembly, replay in RAM, timeout, API dispatch and framing
-PASS: Python syntax, YAML parsing, matching radio settings, tracker standalone
-NOT RUN: ESPHome validation / full ESP-IDF compile / GCM and Noise on hardware / Home Assistant.
-0.1.1 distribution patch:
-PASS: remote/local entry point YAML parsing, package paths, same repository/ref, local secrets mapping, unchanged firmware settings compared with 0.1.0.
-PASS: C++ host tests rerun; component source files unchanged.
-NOT RUN: live Git fetch from user's remote, ESPHome validation/compile, hardware.
+PASS: mDNS record validation, publish, no duplicate, add/remove failure retry, DHCP/name change, service loss, offline/recovery (fake backend)
+PASS: proxy standalone remote/local equivalence, secrets, unchanged radio and hardware settings
+PASS: tracker standalone remote/local equivalence, secrets, unchanged radio and hardware settings
+PASS: no required packages; legacy package files still available

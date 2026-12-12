@@ -3,6 +3,7 @@
 #include "esphome/components/noise/noise_handshake.h"
 #include "esphome/components/lora_api_wire/crypto.h"
 #include "proxy_protocol.h"
+#include "mdns_registry.h"
 #include <array>
 #include <memory>
 #include <vector>
@@ -14,15 +15,21 @@ class LoraApiGateway : public Component {
   ~LoraApiGateway();
   void set_key_byte(unsigned i,uint8_t v){if(i<key_.size())key_[i]=v;}
   void set_radio_key_byte(unsigned i,uint8_t v){if(i<radio_key_.size())radio_key_[i]=v;}
+  void set_mdns_discovery(bool enabled){mdns_discovery_=enabled;}
   void set_base_port(uint16_t port){base_port_=port;}
   bool tracker_online() const{return nodes_[0].online;}
   float rssi() const{return rssi_;}float snr() const{return snr_;}
   unsigned client_count() const{return clients_.size();}
+  bool mdns_published() const{return mdns_registry_.published();}
   void receive_packet(const std::vector<uint8_t>&packet,float rssi,float snr);
   void setup() override;void loop() override;void dump_config() override;
   float get_setup_priority() const override{return setup_priority::AFTER_WIFI;}
  protected:
   void close_node(unsigned node);
+  void update_mdns(uint32_t now);
+  MdnsRegistry mdns_registry_;
+  uint32_t mdns_last_check_=0;
+  bool mdns_discovery_=true;
   std::array<protocol::Node,1> nodes_{};
   std::array<int,1> listeners_{{-1}};
   std::array<uint8_t,32> key_{};lora_api_wire::Key radio_key_{};

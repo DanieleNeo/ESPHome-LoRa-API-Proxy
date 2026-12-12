@@ -1,12 +1,118 @@
-# Solo sviluppo nel checkout Git: compila i file di lavoro, anche non committati.
-substitutions:
-  lora_radio_key: !secret lora_radio_key
-
-packages:
-  firmware: !include packages/tracker.yaml
-
+# Local development: compile components from the Git checkout.
 external_components:
   - source:
       type: local
       path: components
     components: [lora_api_node, lora_api_wire]
+
+esphome:
+  name: loratracker866
+  friendly_name: LoRa Tracker
+  min_version: 2026.11.2
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+logger:
+  level: DEBUG
+# Radio-only firmware: USB for logs and updates. No Wi-Fi, native API or OTA.
+spi:
+  clk_pin: GPIO9
+  mosi_pin: GPIO10
+  miso_pin: GPIO11
+sx126x:
+  id: lora_radio
+  hw_version: sx1262
+  cs_pin: GPIO8
+  rst_pin: GPIO12
+  busy_pin: GPIO13
+  dio1_pin: GPIO14
+  frequency: 868.3MHz
+  modulation: LORA
+  bandwidth: 125_0kHz
+  spreading_factor: 7
+  coding_rate: CR_4_5
+  preamble_size: 8
+  sync_value: [0x14, 0x24]
+  crc_enable: true
+  rf_switch: true
+  rx_start: false
+  pa_power: 10
+  tcxo_voltage: 1_7V
+  tcxo_delay: 5ms
+switch:
+  - platform: gpio
+    id: gnss_power
+    pin: GPIO3
+    internal: true
+    restore_mode: ALWAYS_ON
+  - platform: gpio
+    id: adc_control
+    pin: GPIO2
+    internal: true
+    restore_mode: ALWAYS_ON
+  - platform: gpio
+    id: gnss_reset_release
+    pin: GPIO35
+    internal: true
+    restore_mode: ALWAYS_ON
+uart:
+  id: gnss_uart
+  tx_pin: GPIO34
+  rx_pin: GPIO33
+  baud_rate: 115200
+  debug:
+    direction: RX
+    dummy_receiver: false
+    after:
+      delimiter: "\n"
+    sequence:
+      - lambda: id(radio_node).observe_nmea(bytes);
+gps:
+  uart_id: gnss_uart
+  update_interval: 1s
+  latitude:
+    id: gnss_lat
+    name: Latitude
+  longitude:
+    id: gnss_lon
+    name: Longitude
+  altitude:
+    id: gnss_alt
+    name: Altitude
+  speed:
+    id: gnss_speed
+    name: Speed
+  course:
+    id: gnss_course
+    name: Course
+  satellites:
+    id: gnss_sats
+    name: Satellites
+  hdop:
+    id: gnss_hdop
+    name: HDOP
+sensor:
+  - platform: adc
+    id: bat_voltage
+    pin: GPIO1
+    attenuation: 12db
+    name: Battery voltage
+    update_interval: 30s
+    filters:
+      - multiply: 4.8837
+lora_api_node:
+  id: radio_node
+  radio_id: lora_radio
+  radio_key: !secret lora_radio_key
+  node_name: loratracker866
+  friendly_name: LoRa Tracker
+  sensors:
+    - {source_id: gnss_lat, object_id: latitude, name: Latitude, unit: '°', accuracy_decimals: 6}
+    - {source_id: gnss_lon, object_id: longitude, name: Longitude, unit: '°', accuracy_decimals: 6}
+    - {source_id: gnss_alt, object_id: altitude, name: Altitude, unit: m, accuracy_decimals: 1}
+    - {source_id: gnss_speed, object_id: speed, name: Speed, unit: km/h, device_class: speed, accuracy_decimals: 1}
+    - {source_id: gnss_course, object_id: course, name: Course, unit: '°', accuracy_decimals: 1}
+    - {source_id: gnss_sats, object_id: satellites, name: Satellites}
+    - {source_id: gnss_hdop, object_id: hdop, name: HDOP, accuracy_decimals: 2}
+    - {source_id: bat_voltage, object_id: battery_voltage, name: Battery voltage, unit: V, device_class: voltage, accuracy_decimals: 2}

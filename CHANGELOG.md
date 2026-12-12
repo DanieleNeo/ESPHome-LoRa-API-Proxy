@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 — Standalone YAML and virtual mDNS
+
+- Complete standalone proxy/tracker examples; Git supplies components only. Legacy packages optional.
+- Delegated mDNS hostname and service for the authenticated online node; stable MAC and port, refresh/withdraw/retry lifecycle. Configurable `mdns_discovery` (default true).
+- Existing wire protocol, node firmware and radio settings unchanged. Existing gateway YAML still works; tracker does not need updating.
+- Host discovery lifecycle and YAML structural tests; ESP-IDF compilation and actual HA discovery pending.
+
 ## 0.1.2 — Correzione compilazione ESPHome 2026.11.2
 
 - Rimosso `override` dal distruttore del gateway: `Component` non ha un distruttore virtuale.

@@ -105,7 +105,7 @@ void LoraApiGateway::receive_packet(const std::vector<uint8_t>&packet,float rssi
   for(size_t i=0;i<snap.fields.size();i++)n.receive(i,snap.fields[i].value,now);
   rssi_=rssi;snr_=snr;ESP_LOGD(TAG,"Accepted snapshot %u RSSI %.1f SNR %.1f",unsigned(h.seq),rssi,snr);
 }
-void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.1.2: virtual TCP %u, dynamic sensor registry",base_port_);}
+void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.2.0: virtual TCP %u, dynamic sensor registry, mDNS %s",base_port_,mdns_discovery_?"enabled":"disabled");}
 void LoraApiGateway::close_node(unsigned node){for(auto &c:clients_)if(c->index==node)c->dead=true;}
 void LoraApiGateway::loop(){
   const auto now=millis();
@@ -117,6 +117,7 @@ void LoraApiGateway::loop(){
     if(!n.online||clients_.size()>=MAX_CLIENTS||!nonblock(fd)){::close(fd);continue;}
     clients_.push_back(std::make_unique<Client>(fd,i,now));
   }
+  update_mdns(now);
   for(auto &c:clients_)c->pump(nodes_[c->index],context_,now);
   for(auto &n:nodes_) {
     for(auto &e:n.sensors) {

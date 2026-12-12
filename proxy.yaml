@@ -1,23 +1,96 @@
-# Copiare questo file nella directory ESPHome. Configurazione e codice vengono da Git.
-substitutions:
-  gateway_api_key: !secret gateway_api_key
-  gateway_ota_password: !secret gateway_ota_password
-  lora_radio_key: !secret lora_radio_key
-  tracker_api_key: !secret tracker_api_key
-  wifi_password: !secret wifi_password
-  wifi_ssid: !secret wifi_ssid
-
-packages:
-  firmware:
-    url: !secret lora_proxy_repository
-    ref: !secret lora_proxy_ref
-    files: [packages/proxy.yaml]
-    refresh: 5min
-
+# Complete, editable firmware. Only components come from Git.
 external_components:
   - source:
       type: git
       url: !secret lora_proxy_repository
       ref: !secret lora_proxy_ref
     components: [lora_api_gateway, lora_api_wire]
-    refresh: 5min
+    refresh: always
+
+esphome:
+  name: loragw866
+  friendly_name: LoraGw866
+  min_version: 2026.11.2
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+logger:
+  level: DEBUG
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  # use_address: 10.0.22.153  # Optional: existing OTA address
+  # Keep your current manual_ip / ap configuration here, if used.
+mdns:
+  disabled: false
+api:
+  encryption:
+    key: !secret gateway_api_key
+  reboot_timeout: 0s
+ota:
+  - platform: esphome
+    password: !secret gateway_ota_password
+spi:
+  clk_pin: GPIO9
+  mosi_pin: GPIO10
+  miso_pin: GPIO11
+sx126x:
+  id: lora_radio
+  hw_version: sx1262
+  cs_pin: GPIO8
+  rst_pin: GPIO12
+  busy_pin: GPIO13
+  dio1_pin: GPIO14
+  frequency: 868.3MHz
+  modulation: LORA
+  bandwidth: 125_0kHz
+  spreading_factor: 7
+  coding_rate: CR_4_5
+  preamble_size: 8
+  sync_value: [0x14, 0x24]
+  crc_enable: true
+  rf_switch: true
+  rx_start: true
+  pa_power: 10
+  tcxo_voltage: 1_7V
+  tcxo_delay: 5ms
+  on_packet:
+    then:
+      - lambda: id(virtual_gateway).receive_packet(x, rssi, snr);
+lora_api_gateway:
+  id: virtual_gateway
+  port: 6054
+  mdns_discovery: true
+  encryption_key: !secret tracker_api_key
+  radio_key: !secret lora_radio_key
+binary_sensor:
+  - platform: template
+    name: Tracker online
+    device_class: connectivity
+    lambda: return id(virtual_gateway).tracker_online();
+  - platform: template
+    name: Virtual API mDNS published
+    entity_category: diagnostic
+    lambda: return id(virtual_gateway).mdns_published();
+sensor:
+  - platform: template
+    name: Tracker RSSI
+    unit_of_measurement: dBm
+    device_class: signal_strength
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      return id(virtual_gateway).tracker_online() ? id(virtual_gateway).rssi() : NAN;
+  - platform: template
+    name: Tracker SNR
+    unit_of_measurement: dB
+    accuracy_decimals: 1
+    update_interval: 10s
+    lambda: |-
+      return id(virtual_gateway).tracker_online() ? id(virtual_gateway).snr() : NAN;
+  - platform: template
+    name: Virtual API clients
+    accuracy_decimals: 0
+    update_interval: 10s
+    lambda: return id(virtual_gateway).client_count();
