@@ -1,0 +1,117 @@
+// Exercise the real gateway and node C++ implementations with fake hardware,
+// deterministic clock/packet loss, simulated NVS, and real AES-GCM/HMAC via OpenSSL.
+// This does NOT validate the ESP-IDF or ESPHome SX126x driver or actual RF timing.
+#include "../../components/lora_api_gateway/lora_api_gateway.h"
+#include "../../components/lora_api_node/lora_api_node.h"
+#include "nvs.h"
+#include "esp_mac.h"
+#include "esphome/core/hal.h"
+#include <openssl/evp.h>
+#include <openssl/hmac.h>
+#include <cassert>
+#include <deque>
+#include <map>
+#include <iostream>
+using namespace esphome;
+using namespace esphome::lora_api_wire;
+namespace p=lora_api_gateway::protocol;
+static uint32_t clock_ms=0;
+static Mac fake_mac{1,2,3,4,5,6};
+static Mac gateway_mac{7,8,9,10,11,12};
+static std::map<std::string,uint32_t> nvs_values;
+static std::map<unsigned,std::string> nvs_handles;
+static unsigned settings_writes=0,handle_seq=0;
+static unsigned descriptor_count=0,command_tx=0,drop_receipts=0;
+static bool drop_all_receipts=false;
+static Bytes last_command;
+struct Frame {sx126x::SX126x *source;Bytes packet;uint32_t due;};
+static std::deque<Frame> air;
+uint32_t esphome::millis(){return clock_ms;}
+void mock_log(const char*,const char*,...){}
+bool sensor::Sensor::has_state(){return true;}
+int esp_read_mac(uint8_t *p,int){std::copy(fake_mac.begin(),fake_mac.end(),p);return ESP_OK;}
+int nvs_open(const char *ns,int,nvs_handle_t *h){*h=++handle_seq;nvs_handles[*h]=ns;return ESP_OK;}
+int nvs_get_u32(nvs_handle_t h,const char *k,uint32_t *v){auto it=nvs_values.find(nvs_handles.at(h)+"/"+k);if(it==nvs_values.end())return ESP_ERR_NVS_NOT_FOUND;*v=it->second;return ESP_OK;}
+int nvs_set_u32(nvs_handle_t h,const char *k,uint32_t v){auto ns=nvs_handles.at(h)+"/"+k;nvs_values[ns]=v;if(ns=="lap_node_cfg/settings")++settings_writes;return ESP_OK;}
+int nvs_commit(nvs_handle_t){return ESP_OK;}void nvs_close(nvs_handle_t h){nvs_handles.erase(h);}
+sx126x::SX126xError sx126x::SX126x::transmit_packet(const uint8_t *data,size_t size){air.push_back({this,Bytes(data,data+size),clock_ms+airtime_ms(size)});return sx126x::SX126xError::NONE;}
+void mbedtls_gcm_init(mbedtls_gcm_context *c){*c={};}void mbedtls_gcm_free(mbedtls_gcm_context*){}
+int mbedtls_gcm_setkey(mbedtls_gcm_context *c,int,const uint8_t *k,unsigned bits){if(bits!=256)return -1;std::copy_n(k,32,c->key.begin());return 0;}
+int mbedtls_gcm_crypt_and_tag(mbedtls_gcm_context *c,int,size_t len,const uint8_t *nonce,size_t nl,const uint8_t *aad,size_t al,const uint8_t *in,uint8_t *out,size_t tl,uint8_t *tag){
+ auto *ctx=EVP_CIPHER_CTX_new();int n=0,m=0;bool ok=ctx&&EVP_EncryptInit_ex(ctx,EVP_aes_256_gcm(),nullptr,nullptr,nullptr)&&EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_SET_IVLEN,int(nl),nullptr)&&EVP_EncryptInit_ex(ctx,nullptr,nullptr,c->key.data(),nonce)&&EVP_EncryptUpdate(ctx,nullptr,&n,aad,int(al))&&EVP_EncryptUpdate(ctx,out,&n,in,int(len))&&EVP_EncryptFinal_ex(ctx,out+n,&m)&&EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_GET_TAG,int(tl),tag);EVP_CIPHER_CTX_free(ctx);return ok?0:-1;
+}
+int mbedtls_gcm_auth_decrypt(mbedtls_gcm_context *c,size_t len,const uint8_t *nonce,size_t nl,const uint8_t *aad,size_t al,const uint8_t *tag,size_t tl,const uint8_t *in,uint8_t *out){
+ auto *ctx=EVP_CIPHER_CTX_new();int n=0,m=0;bool ok=ctx&&EVP_DecryptInit_ex(ctx,EVP_aes_256_gcm(),nullptr,nullptr,nullptr)&&EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_SET_IVLEN,int(nl),nullptr)&&EVP_DecryptInit_ex(ctx,nullptr,nullptr,c->key.data(),nonce)&&EVP_DecryptUpdate(ctx,nullptr,&n,aad,int(al))&&EVP_DecryptUpdate(ctx,out,&n,in,int(len))&&EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_SET_TAG,int(tl),const_cast<uint8_t*>(tag))&&EVP_DecryptFinal_ex(ctx,out+n,&m)>0;EVP_CIPHER_CTX_free(ctx);return ok?0:-1;
+}
+const mbedtls_md_info_t* mbedtls_md_info_from_type(int){static mbedtls_md_info_t info;return &info;}
+int mbedtls_md_hmac(const mbedtls_md_info_t*,const uint8_t *k,size_t kl,const uint8_t *in,size_t il,uint8_t *out){unsigned n=0;return HMAC(EVP_sha256(),k,int(kl),in,il,out,&n)&&n==32?0:-1;}
+// LAN Noise and mDNS are intentionally not exercised by this simulator.
+int noise_cipherstate_encrypt(NoiseCipherState*,NoiseBuffer*){return -1;}int noise_cipherstate_decrypt(NoiseCipherState*,NoiseBuffer*){return -1;}int noise_cipherstate_free(NoiseCipherState*){return 0;}
+void noise::NoiseContext::set_psk(const uint8_t*){}
+int noise::NoiseResponderHandshake::init(noise::NoiseContext&,const uint8_t*,size_t){return -1;}
+int noise::NoiseResponderHandshake::read_message(const uint8_t*,size_t){return -1;}
+noise::NoiseResponderHandshake::Action noise::NoiseResponderHandshake::action(){return Action::ACTION_WRITE;}
+int noise::NoiseResponderHandshake::write_message(uint8_t*,size_t,size_t&){return -1;}int noise::NoiseResponderHandshake::split(NoiseCipherState*&,NoiseCipherState*&){return -1;}
+void lora_api_gateway::LoraApiGateway::update_mdns(uint32_t){}
+class Gateway : public lora_api_gateway::LoraApiGateway {
+ public:
+  void init(sx126x::SX126x *r,const Key &k,uint32_t epoch){set_radio(r);radio_key_=k;gateway_mac_=gateway_mac;gateway_epoch_=epoch;assert(control_key(k,gateway_mac_,true,down_key_));control_ready_=true;nodes_[0].timeout_ms=420000;p::init_controls(nodes_[0]);}
+  p::Node &state(){return nodes_[0];}
+  void power(int v){p::Bytes b;p::fixed_field(b,1,state().power.key);p::float_field(b,2,v);queue_command({51,b});}
+  void interval(int v){p::Bytes b;p::fixed_field(b,1,state().interval.key);p::float_field(b,2,v);queue_command({51,b});}
+  void ping(){p::Bytes b;p::fixed_field(b,1,p::entity_key("proxy_ping"));queue_command({62,b});}
+  void snapshot(){p::Bytes b;p::fixed_field(b,1,p::entity_key("proxy_request_snapshot"));queue_command({62,b});}
+  void deny_airtime(){budget_.limit_ms=0;}
+};
+class Node : public lora_api_node::LoraApiNode {
+ public:
+  void init(sx126x::SX126x *r,const Key &k,sensor::Sensor *sensor){set_radio(r);set_policy(14,36000,10,22,0);set_identity("tracker","Tracker");for(unsigned i=0;i<k.size();i++)set_key_byte(i,k[i]);add_sensor(sensor,"battery","Battery","V","voltage",2);setup();}
+  void force_snapshot(){next_snapshot_=clock_ms;}
+  int power()const{return power_;}
+  unsigned interval()const{return interval_;}
+};
+static void step(Gateway &g,Node &n,sx126x::SX126x &gr,sx126x::SX126x &nr,uint32_t duration,const Key &key){
+ for(uint32_t end=clock_ms+duration;clock_ms<end;clock_ms+=10){
+  g.loop();n.loop();
+  // Deliver only complete packets. The fake clock includes airtime, but does not model chip setup latency or actual interference.
+  for(auto it=air.begin();it!=air.end();){if(it->due>clock_ms){++it;continue;}auto f=std::move(*it);it=air.erase(it);Header h;assert(parse_header(f.packet,h));
+   if(f.source==&gr){Key k;Bytes b;Control c;assert(control_key(key,h.mac,true,k)&&unseal(k,f.packet,h,b)&&decode_control(b,c));if(c.sequence==0){++command_tx;last_command=f.packet;}n.receive_packet(f.packet,-93,9);}
+   else if(f.source==&nr){if(h.version==1)++descriptor_count;else if(drop_all_receipts||drop_receipts){if(drop_receipts)--drop_receipts;continue;}g.receive_packet(f.packet,-91,10);}
+   else assert(false);
+  }
+ }
+}
+int main(){
+ Key key{};key.fill(42);sx126x::SX126x gr,nr;sensor::Sensor sensor;sensor.state=3.8f;Gateway g;Node n;g.init(&gr,key,1);n.init(&nr,key,&sensor);
+ step(g,n,gr,nr,18000,key);assert(g.state().online&&g.state().immediate&&g.state().max_power==14&&g.state().power.value==10);
+ const auto telemetry_before=descriptor_count;
+ g.power(12);step(g,n,gr,nr,1000,key);assert(n.power()==12&&nr.power==12&&g.state().power.value==12&&g.state().command_status.find("Confirmed")==0&&descriptor_count==telemetry_before);
+ // Loss of first receipt must retry identical ciphertext and execute the power setting only once.
+ const auto writes=settings_writes;const auto tx=command_tx;drop_receipts=1;g.power(8);step(g,n,gr,nr,5000,key);
+ assert(n.power()==8&&g.state().power.value==8&&settings_writes==writes+1&&command_tx==tx+2&&g.state().command_status.find("2 attempts")!=std::string::npos);
+ const auto stale=last_command;
+ g.ping();step(g,n,gr,nr,1000,key);assert(g.state().command_rtt.valid()&&g.state().command_rtt.value>0);
+ g.power(9);g.interval(120);g.power(10);step(g,n,gr,nr,4000,key);assert(n.power()==10&&n.interval()==120&&g.state().power.value==10&&g.state().interval.value==120);
+ // Queue a disallowed power: rejected locally by the gateway without a radio transmission.
+ const auto before=command_tx;g.power(15);step(g,n,gr,nr,1000,key);assert(command_tx==before&&n.power()==10);
+ // Force an erroneous gateway ceiling; the node must still enforce its own policy.
+ g.state().max_power=22;g.power(15);step(g,n,gr,nr,1000,key);assert(n.power()==10&&g.state().max_power==14&&g.state().command_status.find("Rejected")==0);
+ // No receipt after any retry is an uncertain outcome, not a confirmed setting.
+ drop_all_receipts=true;const auto before_lost=settings_writes;g.power(11);step(g,n,gr,nr,10000,key);
+ assert(n.power()==11&&g.state().power.value==10&&settings_writes==before_lost+1&&g.state().command_status=="Command unconfirmed");
+ drop_all_receipts=false;n.force_snapshot();step(g,n,gr,nr,4000,key);assert(g.state().power.value==11);
+ g.power(10);step(g,n,gr,nr,1000,key);assert(g.state().power.value==10);
+ // The fifth queued command is rejected instead of overwriting one of the first four.
+ g.power(8);g.power(9);g.power(11);g.power(10);g.power(14);assert(g.state().command_status=="Command queue full");
+ step(g,n,gr,nr,5000,key);assert(n.power()==10&&g.state().power.value==10);
+ // A snapshot requested by command no longer waits for the normal telemetry interval.
+ g.snapshot();step(g,n,gr,nr,4000,key);assert(descriptor_count>telemetry_before);
+ // A restarted gateway has lost the descriptor and must recover via a full snapshot.
+ Gateway fresh;fresh.init(&gr,key,2);n.force_snapshot();step(fresh,n,gr,nr,50000,key);assert(fresh.state().immediate&&fresh.state().power.value==10);
+ const auto before_replay=settings_writes;n.receive_packet(stale,-90,10);step(fresh,n,gr,nr,1000,key);assert(settings_writes==before_replay&&n.power()==10);
+ // Reboot the node: durable epoch changes; settings survive; earlier-epoch commands are rejected.
+ Node rebooted;rebooted.init(&nr,key,&sensor);assert(rebooted.power()==10&&rebooted.interval()==120);
+ rebooted.receive_packet(stale,-90,10);step(fresh,rebooted,gr,nr,18000,key);assert(settings_writes==before_replay&&fresh.state().immediate);
+ fresh.deny_airtime();const auto before_budget=command_tx;fresh.ping();step(fresh,rebooted,gr,nr,1000,key);assert(command_tx==before_budget&&fresh.state().command_status=="Duty budget exhausted");
+ std::cout<<"PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure\n";
+}

@@ -1,10 +1,10 @@
 import esphome.codegen as cg
 import esphome.config_validation as cv
-import esphome.final_validate as fv
 from esphome.const import CONF_ID
 from esphome.components import sx126x, number, button, text_sensor
+from esphome.components.lora_api_wire.policy import POLICY_SCHEMA, validate_policy, validate_hardware
 DEPENDENCIES = ['esp32','sx126x']
-AUTO_LOAD = ['number','button','text_sensor']
+AUTO_LOAD = ['number','button','text_sensor','lora_api_wire']
 ns = cg.esphome_ns.namespace('lora_radio_ctrl')
 Radio = ns.class_('LoraRadio',cg.Component)
 ProfileNumber = ns.class_('ProfileNumber',number.Number)
@@ -20,7 +20,7 @@ NUMBERS = [
 ]
 BUTTONS = [('save_profile','LoRa save profile and apply local power'),('restore_defaults','LoRa restore profile defaults')]
 TEXTS = [('profile_status','LoRa profile status'),('active_profile','LoRa active profile')]
-SCHEMA = {cv.GenerateID():cv.declare_id(Radio),cv.Required('radio_id'):cv.use_id(sx126x.SX126x),cv.Optional('max_tx_power',default=10):cv.int_range(min=0,max=10)}
+SCHEMA = {cv.GenerateID():cv.declare_id(Radio),cv.Required('radio_id'):cv.use_id(sx126x.SX126x),cv.Optional('max_tx_power',default=10):cv.int_range(min=-3,max=22),cv.Optional('radio_policy'):cv.All(POLICY_SCHEMA,validate_policy)}
 for key,name,unit,_,_,_ in NUMBERS:
     SCHEMA[cv.Optional(key,default={'name':name})]=number.number_schema(ProfileNumber,entity_category='config',unit_of_measurement=unit)
 for key,name in BUTTONS:
@@ -31,19 +31,19 @@ CONFIG_SCHEMA = cv.All(cv.Schema(SCHEMA).extend(cv.COMPONENT_SCHEMA),cv.only_wit
 # Deliberately only the qualified, fixed bootstrap profile. Never silently report
 # a hard-coded active profile for arbitrary native radio YAML.
 def final_validate(c):
-    radio=fv.get_declaring_config(c['radio_id'])
-    expected={'frequency':868300000,'bandwidth':'125_0kHz','spreading_factor':7,'coding_rate':'CR_4_5','preamble_size':8,'pa_power':10,'modulation':'LORA','rx_start':True,'crc_enable':True,'payload_length':0,'sync_value':[0x14,0x24]}
-    for key,value in expected.items():
-        if radio.get(key)!=value:
-            raise cv.Invalid(f'lora_radio 0.3.0 requires bootstrap {key}: {value!r}')
-    return c
+    p=c.get('radio_policy')
+    if p is None:
+        p=validate_policy(POLICY_SCHEMA({'max_tx_power':c['max_tx_power']}))
+    return validate_hardware(c,p)
 FINAL_VALIDATE_SCHEMA=final_validate
 async def to_code(c):
     var=cg.new_Pvariable(c[CONF_ID]);await cg.register_component(var,c)
     cg.add(var.set_radio(await cg.get_variable(c['radio_id'])))
-    cg.add(var.set_max_power(c['max_tx_power']))
+    cap=c.get('radio_policy',{}).get('max_tx_power',c['max_tx_power'])
+    cg.add(var.set_max_power(cap))
+    cg.add(var.set_initial_power(c.get('radio_policy',{}).get('initial_tx_power',10)))
     for i,(key,_,_,lo,hi,step) in enumerate(NUMBERS):
-        if key=='tx_power':hi=c['max_tx_power']
+        if key=='tx_power':hi=cap
         entity=await number.new_number(c[key],var,i,min_value=lo,max_value=hi,step=step)
         cg.add(var.set_control(i,entity))
     for i,(key,_) in enumerate(BUTTONS):

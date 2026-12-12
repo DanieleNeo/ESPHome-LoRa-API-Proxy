@@ -48,6 +48,14 @@ sx126x:
       - lambda: id(virtual_gateway).receive_packet(x, rssi, snr);
 lora_api_gateway:
   id: virtual_gateway
+  # The legacy package has no local radio manager; keep bootstrap power unchanged.
+  radio_policy:
+    profile: EU868
+    hardware_max_tx_power: 22
+    initial_tx_power: 10
+    antenna_net_gain_dbd: 0  # Example: set verified net gain, including cable loss.
+    max_tx_power: 10  # Raise only within the verified installation policy.
+    duty_cycle_percent: 1
   radio_id: sx1262_hw
   port: 6054
   encryption_key: ${tracker_api_key}

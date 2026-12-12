@@ -1,7 +1,9 @@
 import base64
 import esphome.codegen as cg
 import esphome.config_validation as cv
+import esphome.final_validate as fv
 from esphome.const import CONF_ID
+from esphome.components.lora_api_wire.policy import POLICY_SCHEMA, validate_policy, validate_hardware, duty_ms
 from esphome.components import sx126x
 from esphome.components.esp32 import add_idf_sdkconfig_option
 from esphome.components.noise import validate_encryption_key, decode_encryption_key
@@ -16,9 +18,26 @@ def radio_key(value):
         if len(raw)==32 and any(raw): return value
     except Exception: pass
     raise cv.Invalid('Expected a nonzero 32-byte base64 key')
-CONFIG_SCHEMA=cv.All(cv.Schema({cv.GenerateID():cv.declare_id(Gateway),cv.Required('encryption_key'):cv.sensitive(validate_encryption_key),cv.Required('radio_key'):cv.sensitive(radio_key),cv.Optional('radio_id'):cv.use_id(sx126x.SX126x),cv.Optional('mdns_discovery',default=True):cv.boolean,cv.Optional('port',default=6054):cv.int_range(min=6054,max=65535)}).extend(cv.COMPONENT_SCHEMA),cv.only_with_framework('esp-idf'))
+CONFIG_SCHEMA=cv.All(cv.Schema({cv.Optional('radio_policy',default={}):cv.All(POLICY_SCHEMA,validate_policy),cv.GenerateID():cv.declare_id(Gateway),cv.Required('encryption_key'):cv.sensitive(validate_encryption_key),cv.Required('radio_key'):cv.sensitive(radio_key),cv.Optional('radio_id'):cv.use_id(sx126x.SX126x),cv.Optional('mdns_discovery',default=True):cv.boolean,cv.Optional('port',default=6054):cv.int_range(min=6054,max=65535)}).extend(cv.COMPONENT_SCHEMA),cv.only_with_framework('esp-idf'))
+def final_validate(c):
+    if 'radio_id' not in c:
+        return c
+    p=c['radio_policy']
+    validate_hardware(c,p)
+    # The local power controller and the scheduler must agree on the installation policy.
+    manager=fv.full_config.get().get('lora_radio')
+    if isinstance(manager,dict) and str(manager.get('radio_id'))==str(c['radio_id']):
+        other=manager.get('radio_policy')
+        if other is None:
+            other=validate_policy(POLICY_SCHEMA({'max_tx_power':manager.get('max_tx_power',10)}))
+        if dict(other)!=dict(p):
+            raise cv.Invalid('lora_radio and lora_api_gateway must use the same radio_policy')
+    return c
+FINAL_VALIDATE_SCHEMA=final_validate
+
 async def to_code(c):
     var=cg.new_Pvariable(c[CONF_ID]);await cg.register_component(var,c)
+    cg.add(var.set_policy(c['radio_policy']['max_tx_power'],duty_ms(c['radio_policy'])))
     cg.add(var.set_base_port(c['port']))
     if 'radio_id' in c: cg.add(var.set_radio(await cg.get_variable(c['radio_id'])))
     cg.add(var.set_mdns_discovery(c['mdns_discovery']))

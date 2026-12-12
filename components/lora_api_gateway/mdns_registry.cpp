@@ -28,6 +28,7 @@ class EspMdnsBackend {
     ESP_LOGI(MDNS_TAG, "Withdrawn %s.local", r.name.c_str());
     return true;
   }
+  // Use the physical ESPHome mDNS responder and a delegated hostname, never a second responder.
   bool add(const MdnsRecord &r) const {
     if (r.name == App.get_name().c_str() || mdns_hostname_exists(r.name.c_str())) {
       ESP_LOGW(MDNS_TAG, "Hostname %s already exists; no virtual announcement", r.name.c_str());
@@ -46,7 +47,7 @@ class EspMdnsBackend {
       {"version", "2026.11.0"}, {"platform", "ESP32"},
       {"board", "loraproxy.virtual_node"},
       {"api_encryption", "Noise_NNpsk0_25519_ChaChaPoly_SHA256"},
-      {"project_name", "loraproxy.virtual_node"}, {"project_version", "0.4.0"}
+      {"project_name", "loraproxy.virtual_node"}, {"project_version", "0.4.1"}
     };
     err = mdns_service_add_for_host(r.name.c_str(), "_esphomelib", "_tcp",
                                     r.name.c_str(), r.port, txt, sizeof(txt)/sizeof(txt[0]));

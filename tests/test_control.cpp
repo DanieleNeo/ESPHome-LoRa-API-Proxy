@@ -9,7 +9,7 @@ int main(){
  Control c{node,5,9,Operation::Power,-3},d;
  auto b=encode_control(c);assert(decode_control(b,d)&&d.value==-3&&d.target==node);
  for(size_t i=0;i<b.size();++i)assert(!decode_control(Bytes(b.begin(),b.begin()+i),d));
- c.value=11;assert(!decode_control(encode_control(c),d));c.value=-3;
+ c.value=22;assert(decode_control(encode_control(c),d));c.value=23;assert(!decode_control(encode_control(c),d));c.value=-3;
  Receipt r{gw,3,4,0,-3,180,-90,11},rr;assert(decode_receipt(encode_receipt(r),rr)&&rr.power==-3&&rr.rssi==-90&&rr.interval==180);
  r.interval=0;assert(!decode_receipt(encode_receipt(r),rr));r.interval=600;assert(decode_receipt(encode_receipt(r),rr));
  Header h{gw,3,4,0,1,CONTROL_VERSION};auto hdr=header(h);hdr.resize(HEADER+TAG_SIZE+20);Header parsed;assert(parse_header(hdr,parsed)&&parsed.version==2);

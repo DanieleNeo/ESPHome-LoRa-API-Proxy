@@ -3,6 +3,7 @@ import re
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
+from esphome.components.lora_api_wire.policy import POLICY_SCHEMA, validate_policy, validate_hardware, duty_ms
 from esphome.components import sensor, sx126x
 DEPENDENCIES = ['esp32','sx126x','sensor']
 AUTO_LOAD = ['lora_api_wire']
@@ -23,9 +24,15 @@ def check(c):
     ids=[e['object_id'] for e in c['sensors']]
     if not 1<=len(ids)<=16 or len(set(ids))!=len(ids): raise cv.Invalid('1-16 distinct sensors required')
     return c
-CONFIG_SCHEMA=cv.All(cv.Schema({cv.GenerateID():cv.declare_id(Node),cv.Required('radio_id'):cv.use_id(sx126x.SX126x),cv.Required('radio_key'):cv.sensitive(radio_key),cv.Optional('node_name',default='loratracker866'):cv.string_strict,cv.Optional('friendly_name',default='LoRa Tracker'):cv.string_strict,cv.Required('sensors'):cv.ensure_list(cv.Schema({cv.Required('source_id'):cv.use_id(sensor.Sensor),cv.Required('object_id'):id_str,cv.Required('name'):cv.string_strict,cv.Optional('unit',default=''):cv.string_strict,cv.Optional('device_class',default=''):cv.string_strict,cv.Optional('accuracy_decimals',default=0):cv.int_range(min=0,max=7)}))}).extend(cv.COMPONENT_SCHEMA),cv.only_with_framework('esp-idf'),check)
+CONFIG_SCHEMA=cv.All(cv.Schema({cv.Optional('radio_policy',default={}):cv.All(POLICY_SCHEMA,validate_policy),cv.GenerateID():cv.declare_id(Node),cv.Required('radio_id'):cv.use_id(sx126x.SX126x),cv.Required('radio_key'):cv.sensitive(radio_key),cv.Optional('node_name',default='loratracker866'):cv.string_strict,cv.Optional('friendly_name',default='LoRa Tracker'):cv.string_strict,cv.Required('sensors'):cv.ensure_list(cv.Schema({cv.Required('source_id'):cv.use_id(sensor.Sensor),cv.Required('object_id'):id_str,cv.Required('name'):cv.string_strict,cv.Optional('unit',default=''):cv.string_strict,cv.Optional('device_class',default=''):cv.string_strict,cv.Optional('accuracy_decimals',default=0):cv.int_range(min=0,max=7)}))}).extend(cv.COMPONENT_SCHEMA),cv.only_with_framework('esp-idf'),check)
+def final_validate(c):
+    return validate_hardware(c,c['radio_policy']) if 'radio_id' in c else c
+FINAL_VALIDATE_SCHEMA=final_validate
+
 async def to_code(c):
     var=cg.new_Pvariable(c[CONF_ID]); await cg.register_component(var,c)
+    p=c['radio_policy']
+    cg.add(var.set_policy(p['max_tx_power'],duty_ms(p),p['initial_tx_power'],p['hardware_max_tx_power'],('EU868','LICENSED','LABORATORY').index(p['profile'])))
     cg.add(var.set_radio(await cg.get_variable(c['radio_id'])))
     cg.add(var.set_identity(c['node_name'],c['friendly_name']))
     for i,b in enumerate(base64.b64decode(c['radio_key'])): cg.add(var.set_key_byte(i,b))

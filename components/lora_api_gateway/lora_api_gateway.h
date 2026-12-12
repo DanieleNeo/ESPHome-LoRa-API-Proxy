@@ -7,6 +7,7 @@
 #include "esphome/components/sx126x/sx126x.h"
 #include "mdns_registry.h"
 #include <array>
+#include <deque>
 #include <memory>
 #include <vector>
 namespace esphome::lora_api_gateway {
@@ -16,6 +17,7 @@ class LoraApiGateway : public Component {
   LoraApiGateway();
   ~LoraApiGateway();
   void set_radio(sx126x::SX126x *r){radio_=r;}
+  void set_policy(int cap,uint32_t duty){(void)cap;budget_.limit_ms=duty;}
   void queue_command(const protocol::Message &m);
   void set_key_byte(unsigned i,uint8_t v){if(i<key_.size())key_[i]=v;}
   void set_radio_key_byte(unsigned i,uint8_t v){if(i<radio_key_.size())radio_key_[i]=v;}
@@ -36,6 +38,15 @@ class LoraApiGateway : public Component {
   void prepare_response(const lora_api_wire::Header &h,uint32_t now);
   void receive_receipt(const lora_api_wire::Bytes &packet,uint32_t now);
   void pump_response(uint32_t now);
+  void pump_command(uint32_t now);
+  void clear_commands();
+  struct PendingCommand {lora_api_wire::Operation op;int32_t value;uint32_t at;};
+  std::deque<PendingCommand> commands_;
+  lora_api_wire::Header command_header_{};
+  lora_api_wire::Bytes command_packet_;
+  uint32_t command_due_=0, command_started_=0, receipt_state_seq_=0;
+  unsigned command_attempts_=0;
+  lora_api_wire::Operation active_command_=lora_api_wire::Operation::None;
   sx126x::SX126x *radio_=nullptr;
   lora_api_wire::Mac gateway_mac_{};
   lora_api_wire::Key down_key_{};

@@ -1,3 +1,11 @@
+# 0.4.1 — Immediate downlink and RF policies (hardware candidate)
+
+- Independent authenticated downlink for always-listening nodes; bounded FIFO (four pending plus one active), three attempts, receipt correlation and timeout reporting. Legacy 0.4.0 nodes retain piggyback behavior.
+- Extended receipt announces configured hardware ceiling, effective TX limit and RF policy. Node enforces its local cap; virtual Number bounds update on capability handshake. EU868, LICENSED and LABORATORY policies; fixed bootstrap modulation, conservative rolling-hour duty budget, configurable initial TX power.
+- LoRa ping button, command latency sensor, elapsed time/attempt count in status, faster extra snapshot request. Confirmed settings only; cached receipts cannot overwrite newer state.
+- Separate command/ACK replay guards within the gateway epoch, durable node epoch binding, comments across legacy and new critical code paths. Gateway replay registry and airtime accounting remain RAM-only.
+- Added host protocol/policy tests and a deterministic real-component transport simulator (OpenSSL AES-GCM/HMAC, fake radio/NVS). Target ESPHome build, on-air timing and driver behavior pending. Upgrade gateway first, node second; no file removals.
+
 # 0.4.0 — Bidirectional network (hardware candidate)
 
 - Authenticated v2 ACK/command/receipt frames, directional sender-derived keys, gateway NVS epoch, bounded retry and duplicate handling.

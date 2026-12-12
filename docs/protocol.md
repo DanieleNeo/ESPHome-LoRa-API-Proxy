@@ -15,3 +15,11 @@ TCP 6054, separate Noise PSK, responder handshake NNpsk0 using ESPHome noise lib
 ## 0.4.0 extension
 
 See [bidirectional.md](bidirectional.md) for v2 control frames, compact telemetry, receipt and upgrade behavior. The v1 description above is retained for legacy compatibility.
+
+## 0.4.1 extension
+
+The v2 header and key derivation remain unchanged. Control plaintext type 1 is 20 bytes (target MAC, target node boot epoch, snapshot sequence, operation and signed value). Snapshot sequence zero means a standalone command; operation zero (ACK only) is invalid in that case. Operation 4 is Ping, with value zero. Power wire bounds are -3..22 dBm; the local installation policy, not the wire format, sets the effective upper limit.
+
+Receipt type 2 retains the 29-byte legacy form. The 33-byte extended form appends four bytes: capability extension marker `2`, signed effective TX cap, unsigned configured hardware ceiling, policy code (0 EU868, 1 LICENSED, 2 LABORATORY). The receipt correlates the gateway MAC, gateway boot epoch and gateway frame sequence; the receipt's own header binds the node MAC, boot epoch and receipt sequence. Retries reuse identical authenticated ciphertext. Legacy receipts do not advertise immediate command capability. The new gateway decodes both formats; the old gateway does not understand the extended receipt.
+
+See [immediate-commands.md](immediate-commands.md) for scheduling, session boundaries, capability validation, uncertainty handling, and remaining limitations.

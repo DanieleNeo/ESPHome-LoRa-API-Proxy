@@ -9,6 +9,7 @@ namespace esphome::lora_api_node {
 class LoraApiNode : public Component {
  public:
   void set_radio(sx126x::SX126x *r){radio_=r;}
+  void set_policy(int cap,uint32_t duty,int initial,int hardware,int profile){max_power_=cap;budget_.limit_ms=duty;power_=initial;hardware_max_=hardware;profile_=profile;}
   void set_identity(const std::string &n,const std::string &f){snapshot_.name=n;snapshot_.friendly=f;}
   void set_key_byte(unsigned i,uint8_t v){if(i<key_.size())key_[i]=v;}
   void add_sensor(sensor::Sensor *s,const std::string &id,const std::string &name,const std::string &unit,const std::string &cls,unsigned decimals){sources_.push_back(s);snapshot_.fields.push_back({id,name,unit,cls,uint8_t(decimals),NAN});}
@@ -18,7 +19,12 @@ class LoraApiNode : public Component {
   void setup() override;void loop() override;void dump_config() override;
  protected:
   bool save_settings(int8_t power,uint32_t interval);
-  lora_api_wire::ResponseGuard response_guard_;
+  lora_api_wire::SessionGuard response_guard_;
+  int max_power_=10;
+  uint8_t hardware_max_=22,profile_=0;
+  lora_api_wire::Bytes command_receipt_;
+  bool command_receipt_pending_=false;
+  uint32_t command_receipt_due_=0;
   lora_api_wire::AirtimeBudget budget_;
   lora_api_wire::Key up_key_{};
   lora_api_wire::Bytes receipt_packet_;

@@ -100,6 +100,14 @@ sensor:
       - multiply: 4.8837
 lora_api_node:
   id: radio_node
+  # Independent node policy, advertised to the gateway in authenticated receipts.
+  radio_policy:
+    profile: EU868
+    hardware_max_tx_power: 22
+    initial_tx_power: 10
+    antenna_net_gain_dbd: 0  # Example: set verified net gain, including cable loss.
+    max_tx_power: 10  # Raise only within the verified installation policy.
+    duty_cycle_percent: 1
   radio_id: sx1262_hw
   radio_key: ${lora_radio_key}
   node_name: loratracker866

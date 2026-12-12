@@ -19,6 +19,7 @@ class LoraRadio : public Component {
  public:
   void set_radio(sx126x::SX126x *radio){backend_.bind(radio);}
   void set_max_power(int cap){cap_=cap;}
+  void set_initial_power(int power){initial_power_=power;}
   void set_control(unsigned index,number::Number *n){if(index<controls_.size())controls_[index]=n;}
   void set_status_sensor(text_sensor::TextSensor *s){status_sensor_=s;}
   void set_active_sensor(text_sensor::TextSensor *s){active_sensor_=s;}
@@ -48,7 +49,7 @@ class LoraRadio : public Component {
  protected:
   NativeBackend backend_;
   Profile active_,desired_;
-  int cap_=10;
+  int cap_=10,initial_power_=10;
   bool ready_=false,saved_=false;
   std::array<number::Number*,6> controls_{};
   text_sensor::TextSensor *status_sensor_=nullptr,*active_sensor_=nullptr;

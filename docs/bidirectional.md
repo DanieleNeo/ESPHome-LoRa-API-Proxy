@@ -1,5 +1,7 @@
 # 0.4.0 — Bidirectional network, first hardware candidate
 
+> Historical 0.4.0 behavior is retained below; for the current release see [0.4.1 immediate commands and RF policy](immediate-commands.md).
+
 ## Scope and upgrade
 
 Use ESPHome 2026.11.3 / ESP-IDF, with the qualified fixed profile: 868.3 MHz, SF7, BW125, CR4/5, preamble 8, CRC on, explicit header, sync 0x1424. Do not edit the physical radio profile yet. The control budget assumes those settings; it is not a general EU868 regulatory engine. Check actual ERP, all other transmissions in the sub-band and applicable local rules. No other sender may use the same radio independently of this component. Power is capped at 10 dBm conducted in the sample; reduce it if antenna gain requires it. This release is one gateway / one registered node / one shared secret, not multi-node pairing.

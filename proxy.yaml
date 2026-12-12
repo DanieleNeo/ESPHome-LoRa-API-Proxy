@@ -61,9 +61,18 @@ sx126x:
 lora_radio:
   id: radio_manager
   radio_id: sx1262_hw
-  max_tx_power: 10
+  # Installation-specific policy; the default is deliberately conservative.
+  # To allow 14 dBm, confirm net antenna gain <= 0 dBd and equipment limits.
+  radio_policy: &gateway_rf_policy
+    profile: EU868
+    hardware_max_tx_power: 22
+    initial_tx_power: 10
+    antenna_net_gain_dbd: 0  # Example: set verified net gain, including cable loss.
+    max_tx_power: 10  # Raise only within the verified installation policy.
+    duty_cycle_percent: 1
 lora_api_gateway:
   id: virtual_gateway
+  radio_policy: *gateway_rf_policy
   radio_id: sx1262_hw
   port: 6054
   mdns_discovery: true

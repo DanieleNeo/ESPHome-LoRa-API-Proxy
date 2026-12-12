@@ -1,0 +1,17 @@
+"""Optional Linux host simulation; requires g++ and OpenSSL development headers."""
+from pathlib import Path
+import os, subprocess, tempfile
+root=Path(__file__).resolve().parents[1]
+with tempfile.TemporaryDirectory() as d:
+    tmp=Path(d)
+    # The firmware's include layout is normally created by ESPHome codegen.
+    wire=tmp/'esphome'/'components'/'lora_api_wire';wire.parent.mkdir(parents=True)
+    wire.symlink_to(root/'components'/'lora_api_wire',target_is_directory=True)
+    cxx=os.environ.get('CXX','g++')
+    flags=[cxx,'-std=c++17','-Wall','-Wextra','-Werror','-O2','-I'+str(root/'tests/sim/stubs'),'-I'+str(tmp)]
+    for rel in ('components/lora_radio/lora_radio.cpp','components/lora_api_gateway/mdns_registry.cpp'):
+        subprocess.run(flags+['-fsyntax-only',str(root/rel)],check=True)
+    sources=['tests/sim/transport.cpp','components/lora_api_gateway/lora_api_gateway.cpp','components/lora_api_node/lora_api_node.cpp']
+    exe=tmp/'transport_sim'
+    subprocess.run(flags+[str(root/s) for s in sources]+['-lcrypto','-o',str(exe)],check=True)
+    subprocess.run([str(exe)],check=True)

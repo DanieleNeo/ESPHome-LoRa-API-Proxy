@@ -1,5 +1,7 @@
 # 0.3.0 Gateway radio control
 
+> For the current 0.4.1 policy and configurable TX limits, see [Immediate commands and RF policy](immediate-commands.md). The description below is the original 0.3.0 design.
+
 ## Scope
 
 Optional `lora_radio` manages the gateway's native SX126x driver (ESPHome 2026.11.2). It references the existing radio ID; bootstrap YAML still contains the original operating parameters. Future versions will move bootstrap into a dedicated radio component and add a full network manager. The tracker firmware and wire bytes are unchanged. This is not a coordinated retune, not a radio join and not multi-node support. The gateway still has a single assembly/listener/node slot. No new RF transmission is introduced.
@@ -11,7 +13,7 @@ Add `lora_radio` to the gateway external component list and the following block:
 ```yaml
 lora_radio:
   id: radio_manager
-  radio_id: lora_radio
+  radio_id: sx1262_hw
   max_tx_power: 10
 ```
 

@@ -1,5 +1,7 @@
 # Git distribution 0.3.0
 
+> For the latest upgrade sequence, see [0.4.1](immediate-commands.md).
+
 The repository supplies reusable external components, not mandatory firmware packages. The two root YAML examples are complete and editable; only `external_components` points to Git. `proxy.local.yaml` and `tracker.local.yaml` use the same firmware configuration with local components. Existing package files remain for users who choose to import them; they are not required and are not the canonical examples.
 
 Use a common `secrets.yaml` with repository URL/ref plus existing keys. `refresh: always` is for development. For a qualified release pin a Git tag or immutable commit; use a longer refresh period if desired. Changes to example YAML in the repo will NOT silently change copied local device YAML: compare and adopt new settings intentionally. Changes to components are retrieved automatically at compilation. Pushing a commit does not trigger a firmware update.

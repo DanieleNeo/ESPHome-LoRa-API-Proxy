@@ -14,8 +14,8 @@ bool NativeBackend::configure_power(int8_t power){
   return !radio_->is_failed();
 }
 void LoraRadio::setup(){
-  // Radio bootstrap in YAML is fixed to 868.3 MHz, SF7, BW125, CR4/5, preamble 8, 10 dBm.
-  desired_=active_;desired_.power=std::min<int>(10,cap_);
+  // The modulation is fixed; initial power is validated against the declared native driver.
+  active_.power=initial_power_;desired_=active_;
   nvs_handle_t h; StoredProfile data{};
   if(nvs_open(NS,NVS_READONLY,&h)==ESP_OK){
     size_t size=data.size();
@@ -26,8 +26,8 @@ void LoraRadio::setup(){
   if(!ready_ || !apply_local(backend_,desired_,active_,cap_)){error_="Radio configuration failed";ESP_LOGE(TAG,"%s",error_.c_str());}
   publish_controls();
 }
-void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.4.0: %s; %s",active_profile().c_str(),status().c_str());}
-void LoraRadio::stage(Profile p){if(!ready_)return;if(!p.valid(cap_)){error_="Invalid EU868 profile; change rejected";return;}desired_=p;saved_=false;error_.clear();}
+void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.4.1: %s; %s",active_profile().c_str(),status().c_str());}
+void LoraRadio::stage(Profile p){if(!ready_)return;if(!p.valid(cap_)){error_="Invalid bootstrap profile or TX limit; change rejected";return;}desired_=p;saved_=false;error_.clear();}
 void LoraRadio::stage_frequency(float x){if(!std::isfinite(x)||x<868.09f||x>868.51f)return;auto p=desired_;p.frequency_khz=uint32_t(std::lround(x*1000));stage(p);}
 void LoraRadio::stage_bandwidth(float x){if(x!=125&&x!=250)return;auto p=desired_;p.bandwidth_khz=uint16_t(x);stage(p);}
 void LoraRadio::stage_sf(float x){if(!std::isfinite(x)||x<7||x>12||std::floor(x)!=x)return;auto p=desired_;p.sf=uint8_t(x);stage(p);}
@@ -41,13 +41,14 @@ bool LoraRadio::persist(){
   nvs_close(h);
   return e==ESP_OK;
 }
+// Frequency/modulation changes remain staged; only local TX power is safe to apply unilaterally.
 void LoraRadio::save_and_apply(){
   if(!ready_||!backend_.ready()||!desired_.valid(cap_)){error_="Radio not ready or profile invalid";return;}
   if(!apply_local(backend_,desired_,active_,cap_)){error_="Radio configuration failed";return;}
   saved_=persist();error_=saved_?"":"NVS save failed; TX power applied but not persisted";
   ESP_LOGI(TAG,"%s",status().c_str());
 }
-void LoraRadio::restore_defaults(){if(!ready_)return;Profile p;p.power=std::min<int>(10,cap_);stage(p);save_and_apply();}
+void LoraRadio::restore_defaults(){if(!ready_)return;Profile p;p.power=initial_power_;stage(p);save_and_apply();}
 std::string LoraRadio::active_profile() const {
   if(!backend_.ready())return "Radio not ready";
   char b[96];std::snprintf(b,sizeof(b),"%lu kHz / SF%u / BW%u / CR4/%u / P%u / %d dBm",

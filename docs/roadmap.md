@@ -3,8 +3,9 @@
 - 0.1.2: tested one-way radio transport and virtual API.
 - 0.2.0: independent examples, optional legacy packages, delegated LAN mDNS (gateway update reported by user; confirm LAN discovery separately if needed).
 - 0.3.0: initial backend abstraction, runtime gateway local TX power and proposed radio profiles, NVS persistence, virtual-node RSSI/SNR diagnostics (target qualification pending). Shared modulation remains locked until coordinated migration.
-- 0.4.0: first bidirectional candidate: authenticated ACK/receipt, bounded retries, compact telemetry, confirmed remote power/interval/snapshot controls, downlink diagnostics and fixed-profile duty budget. Qualification pending; synchronous driver retained.
-- 0.4.x: consolidate hardware tests, asynchronous TX (new native driver or backend), persistent replay protection and transport improvements.
+- 0.4.0: first bidirectional candidate: authenticated ACK/receipt, bounded retries, compact telemetry, confirmed remote power/interval/snapshot controls, downlink diagnostics and fixed-profile duty budget. First authenticated hardware exchange confirmed; synchronous driver retained.
+- 0.4.1: standalone commands for always-listening nodes, bounded queue/retry, ping/latency, explicit RF policies and configured capability advertisement. Host tests and simulated transport pass; target qualification pending.
+- 0.4.2+: asynchronous TX (new native driver or backend), persistent replay protection, persistent airtime budget, collision handling and transport improvements.
 - 0.5.x: node join and discovery channel windows. A single transceiver cannot listen to operating and discovery profiles simultaneously.
 - 0.5.0: transactional profile changes, recovery, persisted profile state and enrollment; individually adjustable TX power.
 - 0.6.0: automatic discovery of non-internal ESPHome entities and selected actuator types, confirmed command results.
