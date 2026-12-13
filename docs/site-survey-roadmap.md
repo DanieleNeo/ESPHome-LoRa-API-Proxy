@@ -1,6 +1,6 @@
 # LoRa Site Survey — roadmap
 
-Current implementation: alpha1 independent probe and alpha4 exclusive high-performance GFSK shared gateway monitor (legacy SX126x). See [alpha4 guide](fast-monitor-052-alpha4.md) for what is implemented and remaining qualification.
+Current implementation: alpha1 independent probe, alpha4 exclusive high-performance GFSK shared gateway monitor (legacy SX126x), and 0.5.3-alpha1 finite passive candidate PHY search. See [first Site Survey](site-survey-053-alpha1.md). See [alpha4 guide](fast-monitor-052-alpha4.md) for what is implemented and remaining qualification.
 
 The site survey is optional and should be reusable independently of the API proxy. It must not bypass the radio scheduler, local regulatory policy, airtime accounting or authenticated migration.
 

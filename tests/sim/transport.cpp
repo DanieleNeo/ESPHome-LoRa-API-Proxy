@@ -455,10 +455,41 @@ static void test_fast_monitor(const Key &key){
  for(unsigned p=0;p<4;++p){survey.choose_profile(p);survey.choose_bw(p);survey.start(true);
   for(int i=0;i<10000&&status.published!="Gateway mode - sweep complete";++i){++clock_ms;gw.loop();survey.loop();}
   assert(survey.acquired()==1&&survey.published()==1&&!gw.survey_owned()&&radio.packet_type==1);
+  assert(perf.published.find("1 acquired; 1 published;")==0);
   assert(chunks[0].published.find(":869400:25:11:")!=std::string::npos);
   assert(survey.hold().size()==11&&survey.hold()[0]==220);
  }
  std::cout<<"PASS: 1000 full 141-bin GFSK sweeps, publication throttle, hold across skipped frames, runtime validation and locking, four profiles/BWs, narrow scan, zero TX/NVS writes, restore LoRa\n";
+#else
+ (void)key;
+#endif
+}
+static void test_site_survey(const Key &key){
+#if !LAP_NATIVE_ASYNC
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;clock_us_extra=0;
+ sx126x::SX126x radio;Gateway gw;gw.init(&radio,key,1);
+ class Site:public lora_gateway_survey::GatewaySurvey {public:
+  bool listening()const{return site_listening_;}unsigned index()const{return site_index_;}
+  bool active()const{return site_active_;}const auto &stats()const{return site_stats_;}
+  bool forbidden(){return write({0x83,0,0,0})||write({0x0d,0x08,0xac,0,0});}
+ } survey;
+ text_sensor::TextSensor status,summary;std::array<text_sensor::TextSensor,5> results;
+ survey.set_gateway(&gw);survey.set_busy_gpio(13);survey.set_dio1_gpio(14);survey.set_status(&status);survey.set_site_summary(&summary);survey.set_site_dwell(5);
+ for(unsigned i=0;i<results.size();++i)survey.set_site_result(i,&results[i]);
+ survey.setup();survey.start_site();survey.loop();assert(gw.survey_owned()&&survey.listening());
+ const auto tx=gw.radio_tx_count();const auto nvs=nvs_values;assert(!survey.forbidden());
+ for(unsigned i=0;i<6000&&survey.active();++i){
+  clock_ms+=10;gw.loop();if(survey.listening()&&i%100==0)radio.site_irq=survey.index()==2?0x0042:0x0016;survey.loop();
+  if(survey.active())assert(gw.survey_owned()&&gw.radio_tx_count()==tx);
+ }
+ assert(!survey.active()&&!gw.survey_owned()&&radio.packet_type==1&&radio.site_sync==0x1424&&nvs_values==nvs);
+ assert(summary.published.find("complete; operational restored")==0);
+ for(unsigned i=0;i<results.size();++i){auto &r=survey.stats()[i];assert(r.observed_ms>=10000&&r.observed_ms<10100);assert(i==2?(r.errors>0&&r.rx_ok==0):(r.rx_ok>0&&r.has_peak));assert(results[i].published.size()<255);}
+ for(const auto &f:radio.spi_frames){assert(f[0]!=0x83&&f[0]!=0xd1&&f[0]!=0xd2&&f[0]!=0x1e);if(f[0]==0x0d)assert(f.size()==5&&f[1]==7&&f[2]==0x40);if(f[0]==0x08)assert(f.size()==9&&std::all_of(f.begin()+3,f.end(),[](uint8_t x){return x==0;}));}
+ survey.start_site();survey.loop();assert(gw.survey_owned());survey.stop();assert(!gw.survey_owned()&&summary.published.find("stopped;")==0);
+ survey.start_site();survey.loop();radio.bad_site_irq=true;clock_ms+=20;survey.loop();assert(!gw.survey_owned()&&summary.published.find("IRQ read error;")==0);radio.bad_site_irq=false;
+ dio_gpio=true;survey.start_site();for(int i=0;i<8100;++i){clock_ms+=10;gw.loop();survey.loop();}dio_gpio=false;assert(!survey.active()&&!gw.survey_owned()&&summary.published.find("timeout - partial;")==0);
+ std::cout<<"PASS: site survey five candidate PHYs / two visits, passive IRQ metadata, error distinction, dwell, zero TX, sync/profile restore, stop/error/timeout, no payload reads\n";
 #else
  (void)key;
 #endif
@@ -724,7 +755,7 @@ int main(){
  j.scan=false;assert(!decode_join(encode_join(j),decoded));
  j.profile.frequency=868300000;j.profile.sf=12;assert(!decode_join(encode_join(j),decoded));
  std::cout<<"PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile\n";
- test_shared_survey(key);test_fast_monitor(key);test_rf_bench(key);test_airtime_recovery(key);test_restart_admission(key);test_restart_hint(key,false);test_restart_hint(key,true);
+ test_shared_survey(key);test_fast_monitor(key);test_site_survey(key);test_rf_bench(key);test_airtime_recovery(key);test_restart_admission(key);test_restart_hint(key,false);test_restart_hint(key,true);
  test_multi_restart_hint(key,false);test_multi_restart_hint(key,true);
  test_multi(key,false);test_multi(key,true);test_phy_migration(key);test_scan_profiles(key);
  test_transaction_restart(key,false,false);test_transaction_restart(key,false,true);test_transaction_restart(key,true,false);test_transaction_restart(key,true,true);

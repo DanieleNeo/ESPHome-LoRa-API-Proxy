@@ -17,10 +17,12 @@ void GatewaySurvey::setup(){
  for(auto *s:chunks_)if(s)s->publish_state("");
  for(auto *h:hold_chunks_)if(h)h->publish_state("");
  publish_controls();if(performance_)performance_->publish_state("Idle");
+ if(site_summary_)site_summary_->publish_state("Not run");
+ for(auto *r:site_results_)if(r)r->publish_state("Not measured");
  publish("Gateway mode - idle");
 }
 bool GatewaySurvey::ready(){
- if(!bench_active_&&!monitor_configured_){const auto t=millis();while(gpio_get_level(static_cast<gpio_num_t>(busy_gpio_))){if(uint32_t(millis()-t)>=30)return false;delay(1);}return true;}
+ if(!bench_active_&&!monitor_configured_&&!site_active_){const auto t=millis();while(gpio_get_level(static_cast<gpio_num_t>(busy_gpio_))){if(uint32_t(millis()-t)>=30)return false;delay(1);}return true;}
  const auto t=esp_timer_get_time();const bool fast=!bench_active_||rf_bench::CASES[bench_case_].micro_busy;
  while(gpio_get_level(static_cast<gpio_num_t>(busy_gpio_))){if(esp_timer_get_time()-t>=30000)return false;if(fast)delayMicroseconds(10);else delay(1);}
  if(bench_active_)bench_metrics_.stats[rf_bench::BUSY].add(esp_timer_get_time()-t);
@@ -31,7 +33,7 @@ bool GatewaySurvey::write(std::initializer_list<uint8_t> bytes){
  (void)bytes;return false;
 #else
  if(!gateway_->survey_owned()||bytes.size()==0)return false;
- switch(*bytes.begin()){case 0x80:case 0x08:case 0x02:case 0x8b:case 0x86:case 0x82:break;case 0x8a:case 0x8c:if(!bench_active_&&!monitor_configured_)return false;break;default:return false;}
+ switch(*bytes.begin()){case 0x80:case 0x08:case 0x02:case 0x8b:case 0x86:case 0x82:break;case 0x0d:if(!site_active_||bytes.size()!=5||*(bytes.begin()+1)!=0x07||*(bytes.begin()+2)!=0x40)return false;break;case 0x8a:case 0x8c:if(!bench_active_&&!monitor_configured_&&!site_active_)return false;break;default:return false;}
  const auto t=bench_active_?esp_timer_get_time():0;
  if(!ready())return false;
  auto *r=gateway_->survey_radio();const auto spi=bench_active_?esp_timer_get_time():0;r->enable();for(auto x:bytes)r->transfer_byte(x);r->disable();
@@ -70,7 +72,7 @@ bool GatewaySurvey::release(){
  if(!gateway_->survey_restore()||!sample(raw)||(bench_verify_restore_&&!bench_packet_type(1))){restore_pending_=true;due_=millis()+5000;publish("Radio restore failed - transport paused; retrying");ESP_LOGE(TAG,"Radio restore failed; gateway Wi-Fi remains available");return false;}
  gateway_->survey_finish();restore_pending_=false;bench_verify_restore_=false;return true;
 }
-void GatewaySurvey::fail(const char *reason){if(bench_active_){bench_end(reason);return;}running_=false;bins_.clear();ESP_LOGE(TAG,"%s",reason);if(release())publish(reason);}
+void GatewaySurvey::fail(const char *reason){if(bench_active_){bench_end(reason);return;}if(site_active_){site_end(reason);return;}running_=false;bins_.clear();ESP_LOGE(TAG,"%s",reason);if(release())publish(reason);}
 void GatewaySurvey::publish_controls(){
  const float values[]={float(first_),float(last_),float(step_),-float(threshold_)/2,float(timeout_ms_/1000u),float(fps_)};
  for(unsigned i=0;i<controls_.size();++i)if(controls_[i])controls_[i]->publish_state(values[i]);
@@ -101,13 +103,16 @@ void GatewaySurvey::start(bool single){
  tuned_=monitor_configured_=false;single_=single;running_=true;publish("Monitor requested - waiting for radio");
  if(performance_)performance_->publish_state("Waiting for radio");
 }
-void GatewaySurvey::stop(){if(is_failed())return;if(bench_active_){bench_end("stopped");return;}running_=false;bins_.clear();if(release())publish("Gateway mode - idle");}
+void GatewaySurvey::stop(){if(is_failed())return;if(bench_active_){bench_end("stopped");return;}if(site_active_){site_end("stopped");return;}const bool was_running=running_;running_=false;bins_.clear();if(was_running)publish_performance();if(release())publish("Gateway mode - idle");}
 bool GatewaySurvey::configure_monitor(){
  // This is the same GFSK receive-only path qualified by RF-BENCH1.
  monitor_configured_=true;bench_verify_restore_=true;
  if(!write({0x80,1})||!write({0x8a,0})||!write({0x8b,0x00,0xc8,0x00,0x00,fast_survey::BW[bandwidth_],0x00,0x14,0x7b})||
     !write({0x8c,0x00,0x20,0x00,0x00,0x00,0x00,0xff,0x01,0x00})||!bench_packet_type(0))return false;
  monitor_fast_loop_.start();sweep_started_=monitor_due_=esp_timer_get_time();return true;
+}
+void GatewaySurvey::publish_performance(){
+ if(performance_)performance_->publish_state(std::to_string(acquired_)+" acquired; "+std::to_string(published_)+" published; last acquisition "+std::to_string(last_frame_us_/1000)+" ms; BW "+std::to_string(fast_survey::BW_HZ[bandwidth_])+" Hz");
 }
 void GatewaySurvey::publish_frame(){
  if(latest_.empty())return;
@@ -127,16 +132,19 @@ bool GatewaySurvey::monitor_step(){
  last_frame_us_=esp_timer_get_time()-sweep_started_;++acquired_;latest_.swap(bins_);bins_.clear();frequency_=first_;
  // Latest-frame publication is rate-limited independently; Max Hold includes all sweeps.
  if(single_)publish_frame();
- if(single_){running_=false;if(release())publish("Gateway mode - sweep complete");return true;}
+ if(single_){running_=false;publish_performance();if(release())publish("Gateway mode - sweep complete");return true;}
  sweep_started_=monitor_due_=esp_timer_get_time();return true;
 }
 void GatewaySurvey::loop(){
  if(is_failed())return;
  const auto now=millis();
- if(restore_pending_){if(int32_t(now-due_)>=0&&release())publish("Gateway mode - restored after error");return;}
+ if(restore_pending_){if(int32_t(now-due_)>=0&&release()){
+  if(site_restore_pending_&&site_summary_)site_summary_->publish_state(site_end_reason_+"; operational restored after retry; candidate PHYs only");
+  site_restore_pending_=false;publish("Gateway mode - restored after error");}return;}
  if(!running_)return;
  if(bench_active_){bench_loop();return;}
- if(uint32_t(now-started_)>=timeout_ms_){running_=false;bins_.clear();if(release())publish("Gateway mode - monitor safety timeout");return;}
+ if(site_active_){site_loop();return;}
+ if(uint32_t(now-started_)>=timeout_ms_){running_=false;bins_.clear();publish_performance();if(release())publish("Gateway mode - monitor safety timeout");return;}
  if(!gateway_->survey_owned()){
   if(int32_t(now-due_)<0)return;
   if(!acquire()){if(running_)due_=millis()+100;return;}
@@ -147,7 +155,7 @@ void GatewaySurvey::loop(){
   if(status_)status_->publish_state(std::string(single_?"Monitor - single sweep; ":"Monitor - spectrum; ")+std::to_string(bins_.size())+"/"+std::to_string((last_-first_)/step_+1)+" bins; "+std::to_string((timeout_ms_-uint32_t(now-started_)+999u)/1000u)+" s remaining");
   progress_due_=now+1000u;
  }
- if(performance_&&uint32_t(now-perf_due_)>=1000u){performance_->publish_state(std::to_string(acquired_)+" acquired; "+std::to_string(published_)+" published; last acquisition "+std::to_string(last_frame_us_/1000)+" ms; BW "+std::to_string(fast_survey::BW_HZ[bandwidth_])+" Hz");perf_due_=now;}
+ if(performance_&&uint32_t(now-perf_due_)>=1000u){publish_performance();perf_due_=now;}
  // Publish a coherent latest frame outside the time-bounded acquisition slice.
  if(acquired_!=last_published_acquired_&&(published_==0||uint32_t(now-last_publish_)>=1000u/fps_))publish_frame();
  const auto slice=esp_timer_get_time();
@@ -157,7 +165,7 @@ void GatewaySurvey::loop(){
   if(!monitor_step()){if(running_)fail("Survey retune failed");return;}
  }while(running_&&esp_timer_get_time()-slice<rf_bench::SLICE_US);
 }
-void GatewaySurvey::dump_config(){ESP_LOGCONFIG(TAG,"Shared gateway survey 0.5.2-alpha4: %u-%u kHz; GFSK RX only",unsigned(first_),unsigned(last_));}
+void GatewaySurvey::dump_config(){ESP_LOGCONFIG(TAG,"Shared gateway survey 0.5.3-alpha1: %u-%u kHz; GFSK RX only",unsigned(first_),unsigned(last_));}
 }
 
 namespace esphome::lora_gateway_survey {
@@ -278,5 +286,94 @@ void GatewaySurvey::bench_loop(){
   }
  }while(fast&&esp_timer_get_time()-slice<SLICE_US);
  bench_last_exit_=esp_timer_get_time();bench_metrics_.stats[SLICE].add(bench_last_exit_-slice);
+}
+}
+
+namespace esphome::lora_gateway_survey {
+// Site survey deliberately never reads the payload buffer. IRQ and packet RSSI
+// are physical-layer evidence only; no protocol identity or node identifiers.
+void GatewaySurvey::start_site(){
+ if(is_failed()||running_||restore_pending_)return;
+ site_active_=true;site_listening_=false;site_index_=site_round_=0;site_stats_={};site_profiles_={};
+ running_=true;started_=due_=millis();site_restore_pending_=false;site_end_reason_.clear();
+ for(auto *r:site_results_)if(r)r->publish_state("Not measured");
+ if(site_summary_)site_summary_->publish_state("Running - waiting for radio");
+ publish("Monitor - site survey waiting for radio");
+}
+bool GatewaySurvey::site_read(uint8_t opcode,uint8_t *data,unsigned len){
+#if LAP_NATIVE_ASYNC
+ (void)opcode;(void)data;(void)len;return false;
+#else
+ if(!site_active_||!gateway_->survey_owned()||!((opcode==0x12&&len==2)||(opcode==0x14&&len==3))||!ready())return false;
+ auto *r=gateway_->survey_radio();r->enable();r->transfer_byte(opcode);const auto status=r->transfer_byte(0);for(unsigned i=0;i<len;++i)data[i]=r->transfer_byte(0);r->disable();
+ const auto mode=status&0x70,cmd=(status>>1)&7;return mode==0x50&&cmd!=3&&cmd!=4&&cmd!=5;
+#endif
+}
+bool GatewaySurvey::site_sync(uint16_t &sync){
+#if LAP_NATIVE_ASYNC
+ (void)sync;return false;
+#else
+ if(!site_active_||!gateway_->survey_owned()||!ready())return false;
+ auto *r=gateway_->survey_radio();r->enable();r->transfer_byte(0x1d);r->transfer_byte(0x07);r->transfer_byte(0x40);const auto status=r->transfer_byte(0);const auto hi=r->transfer_byte(0),lo=r->transfer_byte(0);r->disable();
+ const auto cmd=(status>>1)&7;sync=uint16_t(uint16_t(hi)<<8|lo);const auto mode=status&0x70;return (mode==0x30||mode==0x20)&&cmd!=3&&cmd!=4&&cmd!=5&&sync!=0&&sync!=0xffff;
+#endif
+}
+bool GatewaySurvey::site_tune(){
+ const auto &p=site_profiles_[site_index_];const auto f=pll_word(p.khz);
+ const uint8_t ldro=(uint64_t(1u<<p.sf)*1000000u/p.bw_hz>=16384u)?1:0;
+ // Enable selected IRQ flags internally, never route any of them to DIO1.
+ // Continuous RX in explicit header mode, standard IQ, CRC enabled.
+ return write({0x80,1})&&write({0x8a,1})&&write({0x0d,0x07,0x40,uint8_t(p.sync>>8),uint8_t(p.sync)})&&
+ write({0x8b,p.sf,p.bw,p.cr,ldro})&&write({0x8c,0,p.preamble,0,255,1,0})&&
+ write({0x08,0,uint8_t(site_survey::IRQ_MASK),0,0,0,0,0,0})&&write({0x02,0xff,0xff})&&
+ write({0x86,uint8_t(f>>24),uint8_t(f>>16),uint8_t(f>>8),uint8_t(f)})&&write({0x82,0xff,0xff,0xff})&&bench_packet_type(1);
+}
+bool GatewaySurvey::site_poll(){
+ uint8_t bytes[3]={};if(!site_read(0x12,bytes,2))return false;
+ const uint16_t flags=uint16_t(uint16_t(bytes[0])<<8|bytes[1]);
+ if(flags==0xffff||(flags&0x0001))return false;
+ if(!flags)return true;
+ auto &r=site_stats_[site_index_];r.record(flags);
+ if((flags&site_survey::RX_DONE)&&!(flags&(site_survey::HEADER_ERR|site_survey::CRC_ERR))){if(!site_read(0x14,bytes,3))return false;r.packet(bytes[0]);}
+ return write({0x02,uint8_t(flags>>8),uint8_t(flags)});
+}
+void GatewaySurvey::site_publish(){
+ for(unsigned i=0;i<site_results_.size();++i)if(site_results_[i]&&site_profiles_[i].name)site_results_[i]->publish_state(site_survey::report(site_profiles_[i],site_stats_[i]));
+}
+void GatewaySurvey::site_end(const char *reason){
+ if(site_listening_)site_stats_[site_index_].observed_ms+=uint32_t(millis()-site_visit_start_);
+ site_listening_=false;running_=false;site_active_=false;
+ const bool restored=release();site_publish();site_restore_pending_=!restored;site_end_reason_=reason;
+ const std::string summary=std::string(reason)+(restored?"; operational restored":"; restore pending")+"; candidate PHYs only";
+ if(site_summary_)site_summary_->publish_state(summary);
+ if(restored)publish("Gateway mode - site survey ended");
+ ESP_LOGI(TAG,"SITE_SURVEY_END %s",summary.c_str());
+}
+void GatewaySurvey::site_loop(){
+ const auto now=millis();
+ if(uint32_t(now-started_)>=site_dwell_ms_*site_survey::COUNT*site_survey::ROUNDS+30000u){site_end("timeout - partial");return;}
+ if(!gateway_->survey_owned()){
+  if(int32_t(now-due_)<0)return;
+  if(!acquire()){if(running_)due_=millis()+100;return;}
+  bench_verify_restore_=true;
+  const auto p=gateway_->active_phy();uint16_t sync=0;
+  if(!site_sync(sync)){site_end("sync read error");return;}
+  site_profiles_=site_survey::profiles(p.khz,p.bw,p.sf,p.cr,p.preamble,sync);
+ }
+ if(!site_listening_){
+  if(!site_tune()){site_end("setup error");return;}
+  site_visit_start_=site_poll_due_=millis();site_listening_=true;
+  const auto state=std::string("Monitor - site survey ")+std::to_string(site_round_+1)+"/"+std::to_string(site_survey::ROUNDS)+"; "+site_profiles_[site_index_].name;
+  if(status_)status_->publish_state(state);
+  if(site_summary_)site_summary_->publish_state(state);
+  ESP_LOGI(TAG,"SITE_SURVEY_VISIT round=%u profile=%s",site_round_+1,site_profiles_[site_index_].name);
+  return;
+ }
+ if(int32_t(now-site_poll_due_)>=0){if(!site_poll()){site_end("IRQ read error");return;}site_poll_due_=now+20;}
+ if(uint32_t(now-site_visit_start_)>=site_dwell_ms_){
+  site_stats_[site_index_].observed_ms+=uint32_t(now-site_visit_start_);site_listening_=false;
+  if(site_results_[site_index_])site_results_[site_index_]->publish_state(site_survey::report(site_profiles_[site_index_],site_stats_[site_index_]));
+  if(++site_index_==site_survey::COUNT){site_index_=0;if(++site_round_==site_survey::ROUNDS){site_end("complete");return;}}
+ }
 }
 }

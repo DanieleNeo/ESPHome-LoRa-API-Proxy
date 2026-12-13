@@ -1,3 +1,15 @@
+# 0.5.3-alpha1 — Passive Site Survey
+
+- Five candidate PHYs: current proxy, three European Meshtastic presets, MeshCore Narrow. Two bounded RX-only visits per profile; automatic restore; explicit distinction between latched preamble/header/RX/error evidence. No payload reads or network identification claims.
+- Optional site panel in existing Spectrum Analyzer card, with shared Stop, progress and five results. Default 15 s per visit, configurable in YAML; no mandatory configuration change. Gateway rebuild only; no wire/policy/NVS change.
+- Final spectrum performance counters published after Stop, single sweep and timeout. Alpha4 field log demonstrates 157–549 ms typical acquisition at 58.6 kHz; final tracker snapshot and ACK confirm recovery.
+- Host and simulated browser qualification; new site receive path target/RF qualification pending. See `docs/site-survey-053-alpha1.md`.
+
+# 0.5.2-alpha4-ui1 — Spectrum Analyzer frontend only
+
+- Unified responsive card, stable controls and canvas redraws, matching frequency axes, waterfall legend and time labels, marker, fixed selectable RSSI scale, integrated staged acquisition controls and presets. New `custom:lora-spectrum-card` element and cache-independent resource path. No firmware changes.
+- Node decoder tests and real Chromium regression with simulated Home Assistant passed. Live HA validation remains open. See `docs/spectrum-ui-alpha4-ui1.md`.
+
 # 0.5.2-alpha4 — High Performance Spectrum Analyzer
 
 - Shared legacy gateway monitor now uses the RF-BENCH1 GFSK/XOSC microsecond path and bounded high-frequency loop slices; default Balanced, Fast, Ultra Fast and Precision presets, runtime frequency plan, RX bandwidth, threshold, timeout and publication FPS. Old YAML accepted; sampling/spacing/pause replaced by presets.

@@ -1,4 +1,6 @@
-# ESPHome LoRa API Proxy — 0.5.2-alpha4
+# ESPHome LoRa API Proxy — 0.5.3-alpha1
+
+0.5.3-alpha1 adds a finite, passive Site Survey of five candidate LoRa PHYs using the existing exclusive monitor lease. It records IRQ evidence and packet RSSI only, never payloads; candidate PHY activity is not a confirmed network identity. Gateway-only rebuild, existing YAML accepted. See [Site Survey alpha1](docs/site-survey-053-alpha1.md).
 
 Alpha4 uses the field-benchmarked GFSK RX-only path for the shared gateway monitor: four acquisition profiles, runtime scan controls, bounded publication rate, session Max Hold and browser FPS. Gateway-only rebuild; existing YAML accepted. See [High Performance Spectrum Analyzer](docs/fast-monitor-052-alpha4.md) for migration, controls and qualification. RF-BENCH1 remains available as a diagnostic; its measured acquisition times are not guaranteed alpha4 performance.
 

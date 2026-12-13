@@ -20,8 +20,9 @@
 - 0.5.2-alpha2: optional shared gateway survey on the legacy SX126x (Hybrid slices and bounded Single sweep), restoration guard and updated card. User reports shared scan and HA card work. See [alpha2 guide](shared-survey-052-alpha2.md).
 - 0.5.2-alpha3: replace Hybrid with exclusive continuous Spectrum Monitor and bounded single sweep; zero gateway TX while monitoring, automatic restoration, unchanged node wire. See [Monitor mode](monitor-mode-052-alpha3.md).
 - 0.5.2-rf-bench1: field benchmark completed on ESP32-S3; shared GFSK acquisition 0.235–1.74 s for 1–32 samples over 141 bins; full driver replacement deferred.
-- 0.5.2-alpha4: high-speed shared GFSK monitor, four presets, runtime controls, capped publication, session Max Hold; host 1000-sweep simulation passed, target qualification pending. See [alpha4](fast-monitor-052-alpha4.md).
+- 0.5.2-alpha4: high-speed shared GFSK monitor, four presets, runtime controls, capped publication, session Max Hold; host 1000-sweep simulation passed; field log confirms operation and subsecond acquisition, long-duration/accuracy qualification pending. See [alpha4](fast-monitor-052-alpha4.md).
 - 0.5.2: qualify standalone and shared analyzer and channel survey against physical measurements; coordinated long network suspension, native async shared support and per-sub-band accounting remain open.
+- 0.5.3-alpha1: five-profile bounded passive PHY evidence survey, shared exclusive lease, automatic restore, optional site panel. Host tests passed; target/RF qualification pending. See [alpha1](site-survey-053-alpha1.md).
 - 0.5.3: bounded one-shot Site Survey in the same exclusive Monitor ownership model, returning automatically to Operational; passive network survey and protocol detection for LoRa API Proxy, Meshtastic and MeshCore; see [site survey roadmap](site-survey-roadmap.md).
 - 0.6.0: automatic discovery of non-internal ESPHome entities and selected actuator types, confirmed command results.
 - 0.7.0: distributed site survey and channel recommendations, multi-node scaling and qualification, per-node credentials, airtime budget, adaptive power and more efficient metadata/state updates.

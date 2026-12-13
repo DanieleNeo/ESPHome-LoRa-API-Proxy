@@ -1,4 +1,4 @@
-type: custom:lora-survey-card
+type: custom:lora-spectrum-card
 entities:
   - sensor.loragw866_lora_survey_chunk_1
   - sensor.loragw866_lora_survey_chunk_2
@@ -14,3 +14,21 @@ hold_entities:
   - sensor.loragw866_lora_survey_hold_1
   - sensor.loragw866_lora_survey_hold_2
 performance: sensor.loragw866_lora_survey_performance
+controls:
+  profile: select.loragw866_lora_survey_profile
+  bandwidth: select.loragw866_lora_survey_bandwidth
+  first: number.loragw866_lora_survey_start_frequency
+  last: number.loragw866_lora_survey_end_frequency
+  step: number.loragw866_lora_survey_frequency_step
+  threshold: number.loragw866_lora_survey_occupancy_threshold
+  timeout: number.loragw866_lora_survey_monitor_timeout
+  fps: number.loragw866_lora_survey_publication_fps
+site:
+  start: button.loragw866_lora_site_survey_start
+  summary: sensor.loragw866_lora_site_survey_summary
+  results:
+    - sensor.loragw866_lora_site_survey_profile_1
+    - sensor.loragw866_lora_site_survey_profile_2
+    - sensor.loragw866_lora_site_survey_profile_3
+    - sensor.loragw866_lora_site_survey_profile_4
+    - sensor.loragw866_lora_site_survey_profile_5

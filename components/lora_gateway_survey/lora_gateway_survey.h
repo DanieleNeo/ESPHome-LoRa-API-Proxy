@@ -7,6 +7,7 @@
 #include "esphome/core/helpers.h"
 #include "rf_bench.h"
 #include "fast_survey.h"
+#include "site_survey.h"
 #include "esphome/components/number/number.h"
 #include "esphome/components/select/select.h"
 #include <initializer_list>
@@ -30,12 +31,26 @@ class GatewaySurvey : public Component {
   void publish_controls();
   void set_status(text_sensor::TextSensor *s){status_=s;}
   void set_chunk(unsigned i,text_sensor::TextSensor *s){if(i<chunks_.size())chunks_[i]=s;}
-  void start(bool single);void stop();void start_benchmark();
+  void start(bool single);void stop();void start_benchmark();void start_site();
+  void set_site_dwell(unsigned seconds){site_dwell_ms_=seconds*1000u;}
+  void set_site_result(unsigned i,text_sensor::TextSensor *s){if(i<site_results_.size())site_results_[i]=s;}
+  void set_site_summary(text_sensor::TextSensor *s){site_summary_=s;}
   void setup() override;void loop() override;void dump_config() override;
   float get_setup_priority() const override{return setup_priority::LATE;}
  protected:
+  void site_loop();void site_end(const char *reason);bool site_tune();bool site_poll();void site_publish();
+  bool site_read(uint8_t opcode,uint8_t *data,unsigned len);
+  bool site_sync(uint16_t &sync);
+  bool site_active_=false,site_listening_=false;
+  uint32_t site_dwell_ms_=15000,site_visit_start_=0,site_poll_due_=0;
+  bool site_restore_pending_=false;std::string site_end_reason_;
+  unsigned site_index_=0,site_round_=0;
+  std::array<site_survey::Profile,site_survey::COUNT> site_profiles_{};
+  std::array<site_survey::Result,site_survey::COUNT> site_stats_{};
+  std::array<text_sensor::TextSensor*,site_survey::COUNT> site_results_{};
+  text_sensor::TextSensor *site_summary_=nullptr;
   bool ready();bool write(std::initializer_list<uint8_t> bytes);bool sample(uint8_t &raw);bool tune_bin();bool acquire();bool release();void fail(const char *reason);
-  bool configure_monitor();bool monitor_step();void publish_frame();
+  bool configure_monitor();bool monitor_step();void publish_frame();void publish_performance();
   void bench_loop();bool bench_setup_case();bool bench_step();void bench_report();void bench_report_step();void bench_end(const char *reason);
   bool bench_packet_type(uint8_t expected);
   bool bench_active_=false,bench_configured_=false,bench_tuned_=false,bench_reporting_=false,bench_verify_restore_=false;
@@ -76,7 +91,7 @@ class SurveySelect final:public select::Select {
 };
 class SurveyButton:public button::Button {
  public:SurveyButton(GatewaySurvey *p,int mode):parent_(p),mode_(mode){}
- protected:void press_action() override{if(mode_==0)parent_->stop();else if(mode_==3)parent_->start_benchmark();else parent_->start(mode_==2);}
+ protected:void press_action() override{if(mode_==0)parent_->stop();else if(mode_==3)parent_->start_benchmark();else if(mode_==4)parent_->start_site();else parent_->start(mode_==2);}
  private:GatewaySurvey *parent_;int mode_;
 };
 }

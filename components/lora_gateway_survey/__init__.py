@@ -58,6 +58,10 @@ CONFIG_SCHEMA = cv.All(cv.Schema({
     cv.Optional('start',default={'name':'LoRa survey start'}): button.button_schema(SurveyButton),
     cv.Optional('single',default={'name':'LoRa survey single sweep'}): button.button_schema(SurveyButton),
     cv.Optional('benchmark',default={'name':'LoRa RF benchmark'}): button.button_schema(SurveyButton),
+    cv.Optional('site_start',default={'name':'LoRa site survey start'}): button.button_schema(SurveyButton),
+    cv.Optional('site_dwell_seconds',default=15): cv.int_range(min=5,max=60),
+    cv.Optional('site_summary',default={'name':'LoRa site survey summary'}): text_sensor.text_sensor_schema(),
+    cv.Optional('site_results',default=[{'name':f'LoRa site survey profile {i+1}'} for i in range(5)]): cv.All(cv.ensure_list(text_sensor.text_sensor_schema()),cv.Length(min=5,max=5)),
     cv.Optional('stop',default={'name':'LoRa survey stop'}): button.button_schema(SurveyButton),
     cv.Required('chunks'): cv.All(cv.ensure_list(text_sensor.text_sensor_schema()),cv.Length(min=6,max=6)),
 }).extend(cv.COMPONENT_SCHEMA),cv.only_with_framework('esp-idf'),check)
@@ -94,4 +98,8 @@ async def to_code(c):
     for i,chunk in enumerate(c['hold_chunks']): cg.add(var.set_hold_chunk(i,await text_sensor.new_text_sensor(chunk)))
     cg.add(var.set_status(await text_sensor.new_text_sensor(c['status'])))
     await button.new_button(c['start'],var,1);await button.new_button(c['single'],var,2);await button.new_button(c['stop'],var,0);await button.new_button(c['benchmark'],var,3)
+    await button.new_button(c['site_start'],var,4)
+    cg.add(var.set_site_dwell(c['site_dwell_seconds']))
+    cg.add(var.set_site_summary(await text_sensor.new_text_sensor(c['site_summary'])))
+    for i,result in enumerate(c['site_results']): cg.add(var.set_site_result(i,await text_sensor.new_text_sensor(result)))
     for i,chunk in enumerate(c['chunks']): cg.add(var.set_chunk(i,await text_sensor.new_text_sensor(chunk)))
