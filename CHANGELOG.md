@@ -1,3 +1,9 @@
+# 0.6.0-alpha7 — Native Select and movement-aware telemetry
+
+- Native Select discovery, ordered option metadata, one-byte radio state, schema-bound authorized option commands and default event updates. Reject unsupported legacy catalogs, invalid options and runtime option-list changes.
+- Optional `event_thresholds` for numeric sensors, and `gps_min_distance` for the latitude/longitude pair; periodic full updates and shared event/airtime guards remain.
+- Gateway-first upgrade, unchanged keys, NVS and physical radio settings. See `docs/select-thresholds-060-alpha7.md` and `tests/host-results.txt`.
+
 # 0.6.0-alpha6 — Delta state transport
 
 - Authenticated `00 FD` sparse event updates with 32-bit bitmap, exact acknowledged base sequence and schema fingerprint; full refresh and descriptor recovery retained.

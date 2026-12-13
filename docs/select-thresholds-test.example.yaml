@@ -1,0 +1,33 @@
+# Merge into existing tracker YAML; do not duplicate top-level keys.
+select:
+  - platform: template
+    id: test_select
+    name: Test Select
+    icon: mdi:tune
+    optimistic: true
+    options:
+      - Eco
+      - Normal
+      - Boost
+    initial_option: Normal
+    set_action:
+      - logger.log:
+          format: "Remote test select: %s"
+          args: ['x.c_str()']
+
+# Merge these keys into the existing lora_api_node block.
+# Retain its identity, radio policy, radio_id, radio_key and other settings.
+lora_api_node:
+  extended_catalog: true
+  delta_updates: true
+  event_updates: true
+  event_min_interval: 30
+  gps_min_distance: 15
+  event_thresholds:
+    - object_id: battery_voltage
+      threshold: 0.10
+  export_actuators:
+    - test_switch
+    - test_button
+    - test_number
+    - test_select

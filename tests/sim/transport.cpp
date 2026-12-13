@@ -728,6 +728,22 @@ static void test_delta_updates(const Key &key){
  step(g,n,gr,nr,120000,key);assert(n.associated()&&g.radio_associated()&&g.state().sensors[0].value==1);
  App.sensors.clear();App.binary_sensors.clear();air.clear();std::cout<<"PASS: associated delta chain, lost ACK, unchanged state preservation, periodic full refresh, compatibility switch and orphan delta rejection/reassociation\n";
 }
+class SimSelect:public select::Select {public:unsigned calls=0;void control(size_t v)override{assert(v<options.size());publish_state(v);++calls;}};
+static void test_select_thresholds(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};drop_receipts=0;drop_all_receipts=false;
+ SimSelect mode;mode.object_id="mode";mode.name="Mode";mode.options={"Off","Eco","Boost"};mode.publish_state(size_t(0));App.selects={&mode};
+ sensor::Sensor battery,lat,lon;battery.object_id="battery";battery.name="Battery";battery.state=10;lat.object_id="latitude";lat.name="Latitude";lat.state=41;lon.object_id="longitude";lon.name="Longitude";lon.state=12;App.sensors={&battery,&lat,&lon};
+ sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");Node n;n.set_extended_catalog(true);n.export_actuator("mode");n.add_event_threshold("battery",.5);n.set_gps_min_distance(10);n.init_auto(&nr,key);assert(!n.is_failed());
+ step(g,n,gr,nr,25000,key);assert(n.associated());auto &fields=g.state().sensors;assert(fields[3].kind==EntityKind::Select&&fields[3].options==mode.options&&fields[3].value==0);
+ auto seq=n.sequence();battery.state=10.2f;lat.state=41.00001f;step(g,n,gr,nr,12000,key);assert(n.sequence()==seq);
+ battery.state=10.6f;step(g,n,gr,nr,6000,key);assert(n.sequence()==seq+1&&fields[0].value==10.6f);seq=n.sequence();
+ lat.state=41.0002f;step(g,n,gr,nr,14000,key);assert(n.sequence()==seq+1&&fields[1].value==lat.state);
+ p::Bytes b;p::fixed_field(b,1,p::entity_key("mode"));p::str_field(b,2,"Boost");drop_receipts=1;g.queue_command({54,b});step(g,n,gr,nr,15000,key);assert(mode.calls==1&&mode.published==2&&fields[3].value==2);
+ b.clear();p::fixed_field(b,1,p::entity_key("mode"));p::str_field(b,2,"Invalid");g.queue_command({54,b});step(g,n,gr,nr,1000,key);assert(mode.calls==1&&g.state().command_status=="Invalid actuator command");
+ mode.publish_state(1);step(g,n,gr,nr,15000,key);assert(fields[3].value==1);mode.options={"Boost","Eco","Off"};b.clear();p::fixed_field(b,1,p::entity_key("mode"));p::str_field(b,2,"Off");g.queue_command({54,b});step(g,n,gr,nr,15000,key);assert(mode.calls==1);
+ Node bad;bad.set_auto_discovery(true);bad.export_actuator("mode");assert(!bad.prepare());
+ App.selects.clear();App.sensors.clear();air.clear();std::cout<<"PASS: native Select control, lost receipt, local change, invalid option, changed option list rejection, numeric/GPS event thresholds\n";
+}
 static void test_wide_phy(const Key &key){
  nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};
  sensor::Sensor temp;temp.state=20;sx126x::SX126x gr,nr;Gateway g;Node n;g.set_policy(14,3600000,2);g.add_lab_channel(868300);g.add_lab_channel(865000);g.init(&gr,key,1);g.set_discovery(true,true,"home");n.add_lab_channel(868300);n.add_lab_channel(865000);n.init(&nr,key,&temp,true,"home","tracker",true);n.set_policy(14,3600000,10,22,2);
@@ -939,7 +955,7 @@ int main(){
  test_multi_restart_hint(key,false);test_multi_restart_hint(key,true);
  test_multi(key,false);test_multi(key,true);test_phy_migration(key);test_scan_profiles(key);
  test_transaction_restart(key,false,false);test_transaction_restart(key,false,true);test_transaction_restart(key,true,false);test_transaction_restart(key,true,true);
- test_auto_catalog(key);test_typed_catalog(key);test_lab_channels(key);test_actuators(key);test_extended_catalog(key);test_event_updates(key);test_delta_updates(key);test_wide_phy(key);
+ test_auto_catalog(key);test_typed_catalog(key);test_lab_channels(key);test_actuators(key);test_extended_catalog(key);test_event_updates(key);test_delta_updates(key);test_select_thresholds(key);test_wide_phy(key);
  std::cout<<"PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection\n";
  std::cout<<"PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend "<<RadioTx::mode()<<"\n";
 }

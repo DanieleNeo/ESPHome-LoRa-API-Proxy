@@ -19,6 +19,9 @@ namespace esphome::sensor {class Sensor;}
 #ifdef USE_BUTTON
 #include "esphome/components/button/button.h"
 #endif
+#ifdef USE_SELECT
+#include "esphome/components/select/select.h"
+#endif
 #ifdef USE_NUMBER
 #include "esphome/components/number/number.h"
 #endif
@@ -47,6 +50,8 @@ class LoraApiNode : public Component {
   void set_auto_discovery(bool enabled){auto_discovery_=enabled;}
   void set_nmea_fix_guard(bool enabled){nmea_fix_guard_=enabled;}
   void set_event_updates(bool enabled,uint32_t minimum_seconds){event_updates_=enabled;event_min_ms_=minimum_seconds*1000u;}
+  void add_event_threshold(const std::string &id,float threshold){event_thresholds_[id]=threshold;}
+  void set_gps_min_distance(float meters){gps_min_distance_=meters;}
   void add_event_entity(const std::string &id){event_ids_.push_back(id);}
   void exclude_sensor(sensor::Sensor *s){excluded_.push_back(s);}
   void exclude_entity(const std::string &id){excluded_ids_.push_back(id);}
@@ -72,6 +77,9 @@ class LoraApiNode : public Component {
   uint32_t event_min_ms_=10000,last_snapshot_start_=0,last_event_poll_=0;
   std::vector<std::string> event_ids_;
   std::vector<size_t> event_indices_;
+  std::map<std::string,float> event_thresholds_;
+  float gps_min_distance_=0;
+  size_t gps_lat_=SIZE_MAX,gps_lon_=SIZE_MAX;
   bool auto_discovery_=false,nmea_fix_guard_=true;
   std::vector<sensor::Sensor*> excluded_;std::vector<std::string> excluded_ids_,actuator_ids_;
   std::map<std::string,std::function<bool(float)>> actuators_;

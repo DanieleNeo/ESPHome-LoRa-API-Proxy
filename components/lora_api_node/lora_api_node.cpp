@@ -83,6 +83,17 @@ bool LoraApiNode::prepare_catalog(){
    discovered.emplace_back(std::move(f),[s](Field &v){v.value=s->has_state()?s->state:NAN;});
   }
 #endif
+#ifdef USE_SELECT
+  for(auto *s:App.get_selects()){
+   Field f;if(!meta(s,f)||!allowed(f))continue;f.kind=EntityKind::Select;
+   if(!snapshot_.extended){ESP_LOGE(TAG,"Select requires extended_catalog: %s",f.id.c_str());return false;}
+   for(size_t i=0;i<s->size();++i)f.options.emplace_back(s->option_at(i));
+   if(!valid_options(f.options)){ESP_LOGE(TAG,"Invalid Select options: %s",f.id.c_str());return false;}
+   const auto options=f.options;
+   actuators_[f.id]=[s,options](float v){if(!select_allowed(v,options.size())||s->size()!=options.size())return false;for(size_t i=0;i<options.size();++i)if(options[i]!=s->option_at(i))return false;s->make_call().set_option(options[size_t(v)]).perform();return true;};
+   discovered.emplace_back(std::move(f),[s](Field &v){v.value=NAN;if(s->size()!=v.options.size())return;for(size_t i=0;i<v.options.size();++i)if(v.options[i]!=s->option_at(i))return;auto index=s->active_index();if(index.has_value()&&*index<v.options.size())v.value=float(*index);});
+  }
+#endif
   for(const auto &id:actuator_ids_)if(!actuators_.count(id)){ESP_LOGE(TAG,"Actuator not found or not public: %s",id.c_str());return false;}
   ESP_LOGI(TAG,"ACTUATOR_CATALOG exported=%u not_authorized=%u",unsigned(actuators_.size()),skipped);
   if(discovered.size()>MAX_ENTITIES){ESP_LOGE(TAG,"Entity catalog rejected: more than 32 entities; use exclude_entities or manual mapping");return false;}
@@ -97,12 +108,14 @@ bool LoraApiNode::prepare_catalog(){
  event_indices_.clear();
  for(size_t i=0;i<snapshot_.fields.size();++i){
   const auto &f=snapshot_.fields[i];
-  if(event_updates_&&f.kind!=EntityKind::Button&&(event_default(f.kind)||std::find(event_ids_.begin(),event_ids_.end(),f.id)!=event_ids_.end()))event_indices_.push_back(i);
+  if(event_updates_&&f.kind!=EntityKind::Button&&(event_default(f.kind)||event_thresholds_.count(f.id)||std::find(event_ids_.begin(),event_ids_.end(),f.id)!=event_ids_.end()))event_indices_.push_back(i);
  }
  for(const auto &id:event_ids_){
   auto it=std::find_if(snapshot_.fields.begin(),snapshot_.fields.end(),[&](const Field &f){return f.id==id&&f.kind!=EntityKind::Button;});
   if(it==snapshot_.fields.end()){ESP_LOGE(TAG,"Event entity not exported or has no state: %s",id.c_str());return false;}
  }
+ for(const auto &e:event_thresholds_){auto it=std::find_if(snapshot_.fields.begin(),snapshot_.fields.end(),[&](const Field &f){return f.id==e.first&&f.kind==EntityKind::Numeric;});if(it==snapshot_.fields.end()||!std::isfinite(e.second)||e.second<=0){ESP_LOGE(TAG,"Invalid numeric event threshold: %s",e.first.c_str());return false;}}
+ if(gps_min_distance_>0){for(size_t i=0;i<snapshot_.fields.size();++i){const auto &f=snapshot_.fields[i];if(f.kind==EntityKind::Numeric&&f.id=="latitude")gps_lat_=i;if(f.kind==EntityKind::Numeric&&f.id=="longitude")gps_lon_=i;}if(gps_lat_==SIZE_MAX||gps_lon_==SIZE_MAX||event_thresholds_.count("latitude")||event_thresholds_.count("longitude")){ESP_LOGE(TAG,"GPS event threshold requires latitude/longitude and no individual coordinate thresholds");return false;}}
  ESP_LOGI(TAG,"EVENT_CATALOG enabled=%s count=%u min_interval_ms=%u",event_updates_?"yes":"no",unsigned(event_indices_.size()),unsigned(event_min_ms_));
  ESP_LOGI(TAG,"ENTITY_CATALOG mode=%s count=%u format=%s",auto_discovery_?"automatic":"manual",unsigned(sources_.size()),snapshot_.extended?"extended":"legacy");
  Snapshot worst=snapshot_;for(auto &f:worst.fields)if(f.kind==EntityKind::Text){f.text.assign(MAX_TEXT_BYTES,'x');f.text_valid=true;}Bytes catalog_bytes;encode_modern(worst,catalog_bytes);catalog_max_parts_=(catalog_bytes.size()+CHUNK-1)/CHUNK;
@@ -117,13 +130,16 @@ void LoraApiNode::read_field(size_t i,Field &f,uint32_t now){
  if(nmea_fix_guard_&&((position&&(!gps_live||!fix_valid_))||((f.id=="satellites"||f.id=="hdop")&&!gps_live)))f.value=NAN;
 }
 bool LoraApiNode::changed_event(uint32_t now){
- if(!event_updates_||event_indices_.empty()||!seq_||force_full_||
+ if(!event_updates_||(event_indices_.empty()&&gps_min_distance_<=0)||!seq_||force_full_||
     (discovery_enabled_&&!join_verified_)||migration_token_||channel_trial_||pending_channel_||
     !event_due(now,last_snapshot_start_,last_event_poll_,event_min_ms_))return false;
  last_event_poll_=now;
+ if(gps_min_distance_>0){Field lat=snapshot_.fields[gps_lat_],lon=snapshot_.fields[gps_lon_];read_field(gps_lat_,lat,now);read_field(gps_lon_,lon,now);if(gps_changed(snapshot_.fields[gps_lat_].value,snapshot_.fields[gps_lon_].value,lat.value,lon.value,gps_min_distance_)){ESP_LOGD(TAG,"EVENT_UPDATE id=gps_position");return true;}}
  for(size_t i:event_indices_){
+  if(gps_min_distance_>0&&(i==gps_lat_||i==gps_lon_))continue;
   Field current=snapshot_.fields[i];read_field(i,current,now);
-  if(event_state_changed(snapshot_.fields[i],current)){
+  auto threshold=event_thresholds_.find(current.id);
+  if(threshold!=event_thresholds_.end()?threshold_changed(snapshot_.fields[i],current,threshold->second):event_state_changed(snapshot_.fields[i],current)){
    ESP_LOGD(TAG,"EVENT_UPDATE id=%s",current.id.c_str());return true;
   }
  }
@@ -132,7 +148,7 @@ bool LoraApiNode::changed_event(uint32_t now){
 bool LoraApiNode::execute_actuator(const Control &c){
  if(!discovery_enabled_||!join_verified_||migration_token_||channel_trial_||pending_channel_||c.sequence||c.schema!=schema_fingerprint(snapshot_)||c.value<0||size_t(c.value)>=snapshot_.fields.size())return false;
  const auto &f=snapshot_.fields[size_t(c.value)];
- const auto kind=c.op==Operation::SetSwitch?EntityKind::Switch:c.op==Operation::PressButton?EntityKind::Button:EntityKind::Number;
+ const auto kind=c.op==Operation::SetSwitch?EntityKind::Switch:c.op==Operation::PressButton?EntityKind::Button:c.op==Operation::SetSelect?EntityKind::Select:EntityKind::Number;
  if(f.kind!=kind)return false;
  auto it=actuators_.find(f.id);return it!=actuators_.end()&&it->second(c.argument);
 }
@@ -144,7 +160,7 @@ void LoraApiNode::setup(){
  nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READONLY,&h)==ESP_OK){uint32_t val=0;if(nvs_get_u32(h,"settings",&val)==ESP_OK){int32_t p=int32_t(val&255)-3;uint32_t t=val>>8;if(valid_operation(Operation::Power,p)&&p<=max_power_&&t>=MIN_INTERVAL&&t<=MAX_INTERVAL){power_=int8_t(p);interval_=t;}}nvs_close(h);}
  radio_->set_rx_start(true);radio_->set_pa_power(power_);radio_->configure();
  if(radio_->is_failed()){mark_failed();return;}
- next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.6.0-alpha6 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
+ next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.6.0-alpha7 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
 }
 // Store interval and power together in one committed NVS value to avoid partially saved settings.
 bool LoraApiNode::save_settings(int8_t power,uint32_t interval){nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READWRITE,&h)!=ESP_OK)return false;auto e=nvs_set_u32(h,"settings",(interval<<8)|uint32_t(int(power)+3));if(e==ESP_OK)e=nvs_commit(h);nvs_close(h);return e==ESP_OK;}
@@ -407,5 +423,5 @@ void LoraApiNode::loop(){
  if(!budget_.reserve(now,packet.size(),!discovery_enabled_||join_verified_)){ESP_LOGW(TAG,"Snapshot deferred: telemetry airtime limit or NVS unavailable");sending_=false;force_full_=true;next_snapshot_=now+interval_*1000u;return;}
  if(tx_.start(radio_,packet)){tx_kind_=TxKind::Snapshot;finish_tx();}else next_part_=now+100;
 }
-void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.6.0-alpha6: %s (%u entities), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s",discovery_enabled_?"enabled":"legacy",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str());}
+void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.6.0-alpha7: %s (%u entities), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s",discovery_enabled_?"enabled":"legacy",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str());}
 }

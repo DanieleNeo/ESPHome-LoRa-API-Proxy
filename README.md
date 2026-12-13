@@ -1,4 +1,6 @@
-# ESPHome LoRa API Proxy — 0.6.0-alpha6
+# ESPHome LoRa API Proxy — 0.6.0-alpha7
+
+0.6.0-alpha7 adds authorized native Select entities and optional per-sensor numeric / paired GPS distance thresholds for early updates. Existing catalogs without Select remain compatible; upgrade the gateway first. See [Select and event thresholds](docs/select-thresholds-060-alpha7.md).
 
 0.6.0-alpha6 adds authenticated sparse state deltas for eligible event updates, tied to the last acknowledged snapshot and schema. Periodic all-state refresh and full descriptor recovery remain; a delta is used only if smaller. Upgrade gateway first, then nodes. Optional `delta_updates: false` selects alpha5-compatible behavior. See [delta state transport](docs/delta-state-060-alpha6.md).
 

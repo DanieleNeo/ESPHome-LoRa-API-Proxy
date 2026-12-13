@@ -4,10 +4,12 @@
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/button/button.h"
 #include "esphome/components/number/number.h"
+#include "esphome/components/select/select.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 namespace esphome {
 struct Application {
+ std::vector<select::Select*> selects;const auto &get_selects()const{return selects;}
  std::vector<switch_::Switch*> switches;std::vector<button::Button*> buttons;std::vector<number::Number*> numbers;
  const auto &get_switches()const{return switches;}const auto &get_buttons()const{return buttons;}const auto &get_numbers()const{return numbers;}
  std::vector<sensor::Sensor*> sensors;

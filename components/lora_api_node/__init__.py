@@ -1,5 +1,6 @@
 import base64
 import re
+import math
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
@@ -29,13 +30,17 @@ def check(c):
         raise cv.Invalid('Actuators require authenticated discovery and unique object IDs')
     if len(set(c['event_entities']))!=len(c['event_entities']): raise cv.Invalid('event_entities must contain unique object IDs')
     if c['event_entities'] and not c['event_updates']: raise cv.Invalid('event_entities requires event_updates')
+    if (c['event_thresholds'] or c['gps_min_distance']>0) and not c['event_updates']: raise cv.Invalid('Thresholds require event_updates')
+    ids=[e['object_id'] for e in c['event_thresholds']]
+    if len(set(ids))!=len(ids) or any(not math.isfinite(e['threshold']) for e in c['event_thresholds']) or not math.isfinite(c['gps_min_distance']): raise cv.Invalid('Thresholds must be finite and unique')
+    if c['gps_min_distance']>0 and any(i in ('latitude','longitude') for i in ids): raise cv.Invalid('GPS distance and individual coordinate thresholds are mutually exclusive')
     return c
 def network_id(v):
     v=cv.string_strict(v)
     if not 1<=len(v)<=31 or any(c not in 'abcdefghijklmnopqrstuvwxyz0123456789-' for c in v):
         raise cv.Invalid('Network ID must contain 1-31 lowercase letters, digits or hyphens')
     return v
-CONFIG_SCHEMA=cv.All(cv.Schema({cv.Optional('radio_discovery',default=True):cv.boolean,cv.Optional('discovery_mode',default='RENDEZVOUS'):cv.one_of('RENDEZVOUS','SCAN',upper=True),cv.Optional('network_id',default='home'):network_id,cv.Optional('radio_policy',default={}):cv.All(POLICY_SCHEMA,validate_policy),cv.GenerateID():cv.declare_id(Node),cv.Required('radio_id'):cv.use_id(sx126x.SX126x),cv.Required('radio_key'):cv.sensitive(radio_key),cv.Optional('node_name'):cv.string_strict,cv.Optional('friendly_name'):cv.string_strict,cv.Optional('extended_catalog',default=True):cv.boolean,cv.Optional('delta_updates',default=True):cv.boolean,cv.Optional('event_updates',default=True):cv.boolean,cv.Optional('event_min_interval',default=10):cv.int_range(min=5,max=3600),cv.Optional('event_entities',default=[]):cv.ensure_list(id_str),cv.Optional('export_actuators',default=[]):cv.ensure_list(id_str),cv.Optional('exclude_entities',default=[]):cv.ensure_list(id_str),cv.Optional('exclude_sensors',default=[]):cv.ensure_list(cv.use_id(sensor.Sensor)),cv.Optional('nmea_fix_guard'):cv.boolean,cv.Optional('sensors'):cv.ensure_list(cv.Schema({cv.Required('source_id'):cv.use_id(sensor.Sensor),cv.Required('object_id'):id_str,cv.Required('name'):cv.string_strict,cv.Optional('unit',default=''):cv.string_strict,cv.Optional('device_class',default=''):cv.string_strict,cv.Optional('accuracy_decimals',default=0):cv.int_range(min=0,max=7)}))}).extend(cv.COMPONENT_SCHEMA),cv.only_with_framework('esp-idf'),check)
+CONFIG_SCHEMA=cv.All(cv.Schema({cv.Optional('radio_discovery',default=True):cv.boolean,cv.Optional('discovery_mode',default='RENDEZVOUS'):cv.one_of('RENDEZVOUS','SCAN',upper=True),cv.Optional('network_id',default='home'):network_id,cv.Optional('radio_policy',default={}):cv.All(POLICY_SCHEMA,validate_policy),cv.GenerateID():cv.declare_id(Node),cv.Required('radio_id'):cv.use_id(sx126x.SX126x),cv.Required('radio_key'):cv.sensitive(radio_key),cv.Optional('node_name'):cv.string_strict,cv.Optional('friendly_name'):cv.string_strict,cv.Optional('extended_catalog',default=True):cv.boolean,cv.Optional('delta_updates',default=True):cv.boolean,cv.Optional('event_updates',default=True):cv.boolean,cv.Optional('event_min_interval',default=10):cv.int_range(min=5,max=3600),cv.Optional('event_entities',default=[]):cv.ensure_list(id_str),cv.Optional('event_thresholds',default=[]):cv.ensure_list(cv.Schema({cv.Required('object_id'):id_str,cv.Required('threshold'):cv.float_range(min=0.000001,max=1e12)})),cv.Optional('gps_min_distance',default=0):cv.float_range(min=0,max=20000000),cv.Optional('export_actuators',default=[]):cv.ensure_list(id_str),cv.Optional('exclude_entities',default=[]):cv.ensure_list(id_str),cv.Optional('exclude_sensors',default=[]):cv.ensure_list(cv.use_id(sensor.Sensor)),cv.Optional('nmea_fix_guard'):cv.boolean,cv.Optional('sensors'):cv.ensure_list(cv.Schema({cv.Required('source_id'):cv.use_id(sensor.Sensor),cv.Required('object_id'):id_str,cv.Required('name'):cv.string_strict,cv.Optional('unit',default=''):cv.string_strict,cv.Optional('device_class',default=''):cv.string_strict,cv.Optional('accuracy_decimals',default=0):cv.int_range(min=0,max=7)}))}).extend(cv.COMPONENT_SCHEMA),cv.only_with_framework('esp-idf'),check)
 def final_validate(c):
     if c['discovery_mode']=='SCAN' and (not c['radio_discovery'] or 'radio_id' not in c):
         raise cv.Invalid('SCAN requires radio discovery and a radio_id')
@@ -62,6 +67,8 @@ async def to_code(c):
     cg.add(var.set_delta_updates(c['delta_updates']))
     cg.add(var.set_nmea_fix_guard(c.get('nmea_fix_guard','sensors' in c)))
     cg.add(var.set_event_updates(c['event_updates'],c['event_min_interval']))
+    cg.add(var.set_gps_min_distance(c['gps_min_distance']))
+    for e in c['event_thresholds']: cg.add(var.add_event_threshold(e['object_id'],e['threshold']))
     for id in c['event_entities']: cg.add(var.add_event_entity(id))
     for id in c['exclude_entities']: cg.add(var.exclude_entity(id))
     for id in c['export_actuators']: cg.add(var.export_actuator(id))

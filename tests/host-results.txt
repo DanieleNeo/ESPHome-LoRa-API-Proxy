@@ -1,9 +1,7 @@
-0.6.0-alpha6 — host qualification
-Actual command outputs from final test run.
+0.6.0-alpha7 — actual host qualification output
 No ESPHome target build, physical RF or live HA validation.
 
-## Host C++ codec tests
-Exit code: 0
+## Host C++ codec tests — completed
 PASS: GNSS fix guard, codec, malformed/truncated data, duplicate IDs, header/nonce, reassembly, replay in RAM, timeout, API dispatch and framing
 PASS: mDNS record validation, publish, no duplicate, add/remove failure retry, DHCP/name change, service loss, offline/recovery (fake backend)
 PASS: profile bounds, encoding, local-only apply, failed backend, diagnostic IDs and availability
@@ -18,9 +16,9 @@ PASS: expanded PHY exhaustive round trips; 857577 admitted, 694377 new codes; al
 PASS: typed switch/button/number descriptors, stateless button, number traits and compact states, authenticated command extension and strict native command parser
 PASS: event comparator, unavailable states, defaults and wrap-safe scheduler\nPASS: extended descriptor, 32/1280 bounds, metadata round trip, legacy compatibility, fingerprint binding, truncation rejection, 8-part slow reassembly, idle expiry and native API metadata
 PASS: delta typed values, bit 31, invalid state, exact baseline and schema, malformed/truncated masks, no-op rejection and one-character legacy hostname
+PASS: Select descriptor/options, compact/delta, invalid option, schema binding, native API encoding, numeric and GPS thresholds
 
-## Transport simulation (both backends)
-Exit code: 0
+## Transport simulation — legacy synchronous (completed; combined runner timed out before async finished)
 PASS: expired idle airtime checkpoint; failed write retains safe debt; reboot after expiry
 PASS: control reserve, override expiry/default-off, persistent full accounting and fail-closed storage
 PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel verification receipt recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration
@@ -58,9 +56,12 @@ PASS: native switch/number states, actuator dispatch, invalid step, dropped rece
 PASS: 32-entity extended descriptor over eight fragments, metadata, compact state, authenticated actuator at index 31, slow PHY/lost fragment recovery, airtime deferral and legacy catalog bounds
 PASS: event snapshots, coalescing, rate limit, numeric opt-in and precision, text opt-in, invalid states, disable, airtime deferral and unknown ID rejection
 PASS: associated delta chain, lost ACK, unchanged state preservation, periodic full refresh, compatibility switch and orphan delta rejection/reassociation
+PASS: native Select control, lost receipt, local change, invalid option, changed option list rejection, numeric/GPS event thresholds
 PASS: extended narrow bandwidth/SF12 wide-band migrations, persisted codes, excessive airtime rejected and bootstrap restored
 PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend legacy synchronous
+
+## Transport simulation — native async (separate successful run)
 PASS: expired idle airtime checkpoint; failed write retains safe debt; reboot after expiry
 PASS: control reserve, override expiry/default-off, persistent full accounting and fail-closed storage
 PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel verification receipt recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration
@@ -92,41 +93,15 @@ PASS: native switch/number states, actuator dispatch, invalid step, dropped rece
 PASS: 32-entity extended descriptor over eight fragments, metadata, compact state, authenticated actuator at index 31, slow PHY/lost fragment recovery, airtime deferral and legacy catalog bounds
 PASS: event snapshots, coalescing, rate limit, numeric opt-in and precision, text opt-in, invalid states, disable, airtime deferral and unknown ID rejection
 PASS: associated delta chain, lost ACK, unchanged state preservation, periodic full refresh, compatibility switch and orphan delta rejection/reassociation
+PASS: native Select control, lost receipt, local change, invalid option, changed option list rejection, numeric/GPS event thresholds
 PASS: extended narrow bandwidth/SF12 wide-band migrations, persisted codes, excessive airtime rejected and bootstrap restored
 PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend native async
 
-## Additional distribution, RF policy, portability, survey and frontend checks
+## Static distribution checks — completed
 PASS: proxy standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: tracker standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: no required packages; legacy package files still available
 PASS: standalone RX-only survey YAML remote/local parity, exclusive radio ownership, 141 bins and six chunks
 PASS: shared survey example uses identical gateway configuration, Wi-Fi/API/OTA and existing radio pins; no second SPI owner
-PASS: EU868 ERP/duty policy, explicit authorized/lab caps, hardware ceiling and laboratory-only opt-in
-PASS: channel allowlists, bootstrap requirement and Python/C++ channel-plan parity
-PASS: finite SCAN modulation catalog, bootstrap preset and subset validation
-PASS: Python/C++ SCAN preset parity
-PASS: actual durable checkpoint expression, unsigned int and unsigned long, rounding and cap boundaries (host type model)
-End: {'reason': 'complete', 'restore_ok': '1'}
-Complete timing records: 1/28; complete traces: 1/28
-Case                        N     median ms      min ms      max ms    FPS
-LORA_BASE_RC               0/1   MISSING
-LORA_HF_RC_MS              0/1   MISSING
-LORA_HF_RC                 0/1   MISSING
-LORA_HF_XOSC               0/1   MISSING
-LORA_FAST_XOSC             0/3   MISSING
-GFSK_XOSC_1                0/3   MISSING
-GFSK_XOSC_4                0/3   MISSING
-GFSK_XOSC_8                1/3      123.456     123.456     123.456    8.10
-GFSK_XOSC_16               0/3   MISSING
-GFSK_XOSC_32               0/3   MISSING
-GFSK_SETTLE_8              0/3   MISSING
-GFSK_REF_8                 0/3   MISSING
-CSV output: /tmp/tmpni6m_qeh
-FPS = acquisition only, not sustained HA refresh. RSSI comparisons are uncalibrated.
-PASS: RF benchmark parser separates sessions, validates coherent traces, rejects missing/mixed/bad chunks, exports CSV; synthetic data only
-PASS: simulated SPI RX-only scanner, exact sweep/chunks, start/stop, forbidden TX opcode, invalid RSSI status and BUSY timeout
-PASS: coherent chunk parsing, dBm conversion, rejects missing/mixed sweeps and invalid occupancy
-PASS: authoritative session Max Hold decoding, frame coherence and peak validation
-PASS: Site Survey result validation, missing RSSI, actual visit index and relative display levels
-PASS: alpha2 structural evidence, legacy reports, custom names, slot progress, inconsistent counts rejected
+

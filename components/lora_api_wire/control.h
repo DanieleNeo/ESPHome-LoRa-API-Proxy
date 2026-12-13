@@ -6,7 +6,7 @@ namespace esphome::lora_api_wire {
 constexpr uint8_t CONTROL_VERSION=2;
 constexpr uint8_t MODERN_SNAPSHOT=0;  // impossible first byte for a valid v1 snapshot
 constexpr uint32_t MIN_INTERVAL=60, MAX_INTERVAL=600, DEFAULT_INTERVAL=180;
-enum class Operation:uint8_t { None=0, Power=1, Interval=2, Snapshot=3, Ping=4, Frequency=5, ChannelPrepare=6, ChannelCommit=7, ChannelVerify=8, ChannelFinalize=9, ProfilePrepare=10, ProfileCommit=11, ProfileVerify=12, ProfileFinalize=13, AirtimeOverride=14, SetSwitch=15, PressButton=16, SetNumber=17 };
+enum class Operation:uint8_t { None=0, Power=1, Interval=2, Snapshot=3, Ping=4, Frequency=5, ChannelPrepare=6, ChannelCommit=7, ChannelVerify=8, ChannelFinalize=9, ProfilePrepare=10, ProfileCommit=11, ProfileVerify=12, ProfileFinalize=13, AirtimeOverride=14, SetSwitch=15, PressButton=16, SetNumber=17, SetSelect=18 };
 // The value binds every phase to the same transaction and channel. No wall clock is required.
 inline int32_t channel_token(uint32_t id,uint32_t khz){for(unsigned i=0;i<OPERATING_CHANNELS.size();++i)if(OPERATING_CHANNELS[i]==khz&&id&&id<=0x07ffffffu)return int32_t((id<<4)|i);return 0;}
 inline uint32_t token_channel(int32_t value){uint32_t v=uint32_t(value);return value>0&&(v>>4)&&((v&15)<OPERATING_CHANNELS.size())?OPERATING_CHANNELS[v&15]:0;}
@@ -15,9 +15,9 @@ inline Phy operation_phy(Operation op,int32_t value){Phy p;if(op>=Operation::Pro
 constexpr uint32_t CHANNEL_PHASE_MS=30000, CHANNEL_PREPARE_LEASE_MS=90000, CHANNEL_TRIAL_LEASE_MS=120000;
 struct Control { Mac target{}; uint32_t epoch=0, sequence=0; Operation op=Operation::None; int32_t value=0; uint32_t schema=0; float argument=0; };
 struct Receipt { Mac target{}; uint32_t epoch=0, sequence=0; uint8_t status=0; int8_t power=10; uint32_t interval=180; float rssi=NAN,snr=NAN; bool immediate=false; int8_t max_power=10; uint8_t hardware_max=10,profile=0; bool airtime=false,lab_override_allowed=false,lab_override_active=false; uint32_t airtime_used=0,airtime_limit=0,airtime_wait=0; };
-inline bool actuator_operation(Operation op){return op==Operation::SetSwitch||op==Operation::PressButton||op==Operation::SetNumber;}
+inline bool actuator_operation(Operation op){return op==Operation::SetSwitch||op==Operation::PressButton||op==Operation::SetNumber||op==Operation::SetSelect;}
 inline bool valid_operation(Operation op,int32_t value){
- switch(op){case Operation::SetSwitch:case Operation::PressButton:case Operation::SetNumber:return value>=0&&value<int32_t(MAX_ENTITIES);case Operation::None:case Operation::Snapshot:case Operation::Ping:return value==0;case Operation::Power:return value>=-3&&value<=22;case Operation::Frequency:return value>0&&operating_channel(uint32_t(value));case Operation::ChannelPrepare:case Operation::ChannelCommit:case Operation::ChannelVerify:case Operation::ChannelFinalize:return token_channel(value)!=0;case Operation::ProfilePrepare:case Operation::ProfileCommit:case Operation::ProfileVerify:case Operation::ProfileFinalize:return operation_phy(op,value).wire_valid();case Operation::AirtimeOverride:return value==0||value==1;case Operation::Interval:return value>=int32_t(MIN_INTERVAL)&&value<=int32_t(MAX_INTERVAL);default:return false;}
+ switch(op){case Operation::SetSwitch:case Operation::PressButton:case Operation::SetNumber:case Operation::SetSelect:return value>=0&&value<int32_t(MAX_ENTITIES);case Operation::None:case Operation::Snapshot:case Operation::Ping:return value==0;case Operation::Power:return value>=-3&&value<=22;case Operation::Frequency:return value>0&&operating_channel(uint32_t(value));case Operation::ChannelPrepare:case Operation::ChannelCommit:case Operation::ChannelVerify:case Operation::ChannelFinalize:return token_channel(value)!=0;case Operation::ProfilePrepare:case Operation::ProfileCommit:case Operation::ProfileVerify:case Operation::ProfileFinalize:return operation_phy(op,value).wire_valid();case Operation::AirtimeOverride:return value==0||value==1;case Operation::Interval:return value>=int32_t(MIN_INTERVAL)&&value<=int32_t(MAX_INTERVAL);default:return false;}
 }
 inline void put_float(Bytes &b,float f){uint32_t x;std::memcpy(&x,&f,4);put32(b,x);}
 inline float get_float(const uint8_t *p){uint32_t x=get32(p);float f;std::memcpy(&f,&x,4);return f;}
@@ -40,8 +40,15 @@ inline bool valid_text(const std::string &s){
 }
 inline bool valid_number_traits(float lo,float hi,float step){return std::isfinite(lo)&&std::isfinite(hi)&&std::isfinite(step)&&lo<=hi&&step>0;}
 inline bool number_allowed(float v,float lo,float hi,float step){if(!valid_number_traits(lo,hi,step)||!std::isfinite(v)||v<lo||v>hi)return false;double index=(double(v)-lo)/step;return std::abs(index-std::round(index))<=0.0001;}
+constexpr size_t MAX_SELECT_OPTIONS=32;
+inline bool valid_options(const std::vector<std::string> &opts){
+ if(opts.empty()||opts.size()>MAX_SELECT_OPTIONS)return false;
+ std::set<std::string> unique;for(const auto &o:opts)if(o.empty()||!valid_text(o)||!unique.insert(o).second)return false;return true;
+}
+inline bool select_allowed(float v,size_t count){return std::isfinite(v)&&v>=0&&v<float(count)&&std::floor(v)==v;}
 inline bool put_typed_value(Bytes &b,const Field &f){
  switch(f.kind){case EntityKind::Number:case EntityKind::Numeric:put_float(b,f.value);return true;
+ case EntityKind::Select:if(std::isfinite(f.value)&&!select_allowed(f.value,f.options.size()))return false;b.push_back(std::isfinite(f.value)?uint8_t(f.value):255);return true;
  case EntityKind::Button:return true;
  case EntityKind::Switch:case EntityKind::Binary:if(std::isfinite(f.value)&&f.value!=0&&f.value!=1)return false;b.push_back(std::isfinite(f.value)?uint8_t(f.value):2);return true;
  case EntityKind::Text:if(!f.text_valid){b.push_back(255);return true;}return valid_text(f.text)&&putstr(b,f.text,MAX_TEXT_BYTES);
@@ -51,6 +58,7 @@ inline bool get_typed_value(const Bytes &b,size_t &p,Field &f){
  if(f.kind==EntityKind::Button)return true;
  if(p>=b.size())return false;
  switch(f.kind){case EntityKind::Number:case EntityKind::Numeric:if(b.size()-p<4)return false;f.value=get_float(b.data()+p);p+=4;if(!std::isfinite(f.value))f.value=NAN;return true;
+ case EntityKind::Select:{uint8_t v=b[p++];if(v!=255&&v>=f.options.size())return false;f.value=v==255?NAN:float(v);return true;}
  case EntityKind::Switch:case EntityKind::Binary:{uint8_t v=b[p++];if(v>2)return false;f.value=v==2?NAN:float(v);return true;}
  case EntityKind::Text:if(b[p]==255){++p;f.text.clear();f.text_valid=false;return true;}f.text_valid=true;return getstr(b,p,f.text,MAX_TEXT_BYTES)&&valid_text(f.text);
  default:return false;}
@@ -60,7 +68,7 @@ inline bool encode_typed(const Snapshot &s,Bytes &b){
  b.push_back(uint8_t(s.fields.size()));std::set<std::string> ids;
  for(const auto &f:s.fields){if(!valid_id(f.id)||!ids.insert(f.id).second||f.decimals>7)return false;
   b.push_back(uint8_t(f.kind));if(!putstr(b,f.id,31)||!putstr(b,f.name,63)||!putstr(b,f.unit,16)||!putstr(b,f.cls,24))return false;
-  b.push_back(f.decimals);if(f.kind==EntityKind::Number){if(!valid_number_traits(f.minimum,f.maximum,f.step))return false;put_float(b,f.minimum);put_float(b,f.maximum);put_float(b,f.step);}if(s.extended){if(f.category>2||(f.kind==EntityKind::Numeric&&f.state_class>4)||!valid_text(f.icon)||f.icon.size()>63||!putstr(b,f.icon,63))return false;b.push_back(f.category);b.push_back(f.kind==EntityKind::Numeric?f.state_class:0);}
+  b.push_back(f.decimals);if(f.kind==EntityKind::Select){if(!s.extended||!valid_options(f.options))return false;b.push_back(uint8_t(f.options.size()));for(const auto &o:f.options)if(!putstr(b,o,MAX_TEXT_BYTES))return false;}if(f.kind==EntityKind::Number){if(!valid_number_traits(f.minimum,f.maximum,f.step))return false;put_float(b,f.minimum);put_float(b,f.maximum);put_float(b,f.step);}if(s.extended){if(f.category>2||(f.kind==EntityKind::Numeric&&f.state_class>4)||!valid_text(f.icon)||f.icon.size()>63||!putstr(b,f.icon,63))return false;b.push_back(f.category);b.push_back(f.kind==EntityKind::Numeric?f.state_class:0);}
   if(!put_typed_value(b,f))return false;
  }return b.size()<=(s.extended?MAX_DESCRIPTOR:LEGACY_DESCRIPTOR);
 }
@@ -69,7 +77,7 @@ inline bool decode_typed(const Bytes &b,Snapshot &out){
  Snapshot s;s.extended=b[1]==EXTENDED_DESCRIPTOR;if(!s.extended&&b.size()>LEGACY_DESCRIPTOR)return false;size_t p=2;if(!getstr(b,p,s.name,31)||!valid_id(s.name,true)||!getstr(b,p,s.friendly,63)||p>=b.size())return false;
  unsigned n=b[p++];if(!n||n>(s.extended?MAX_ENTITIES:LEGACY_ENTITIES))return false;std::set<std::string> ids;
  for(unsigned i=0;i<n;++i){if(p>=b.size())return false;Field f;f.kind=EntityKind(b[p++]);if(!getstr(b,p,f.id,31)||!valid_id(f.id)||!ids.insert(f.id).second||!getstr(b,p,f.name,63)||!getstr(b,p,f.unit,16)||!getstr(b,p,f.cls,24)||p>=b.size())return false;
- f.decimals=b[p++];if(f.kind==EntityKind::Number){if(b.size()-p<12)return false;f.minimum=get_float(b.data()+p);f.maximum=get_float(b.data()+p+4);f.step=get_float(b.data()+p+8);p+=12;if(!valid_number_traits(f.minimum,f.maximum,f.step))return false;}if(s.extended){if(!getstr(b,p,f.icon,63)||!valid_text(f.icon)||b.size()-p<2)return false;f.category=b[p++];f.state_class=b[p++];if(f.category>2||f.state_class>4||(f.kind!=EntityKind::Numeric&&f.state_class!=0))return false;}if(f.decimals>7||!get_typed_value(b,p,f))return false;s.fields.push_back(std::move(f));}
+ f.decimals=b[p++];if(f.kind==EntityKind::Select){if(!s.extended||p>=b.size())return false;auto count=b[p++];if(!count||count>MAX_SELECT_OPTIONS)return false;for(unsigned j=0;j<count;++j){std::string o;if(!getstr(b,p,o,MAX_TEXT_BYTES))return false;f.options.push_back(std::move(o));}if(!valid_options(f.options))return false;}if(f.kind==EntityKind::Number){if(b.size()-p<12)return false;f.minimum=get_float(b.data()+p);f.maximum=get_float(b.data()+p+4);f.step=get_float(b.data()+p+8);p+=12;if(!valid_number_traits(f.minimum,f.maximum,f.step))return false;}if(s.extended){if(!getstr(b,p,f.icon,63)||!valid_text(f.icon)||b.size()-p<2)return false;f.category=b[p++];f.state_class=b[p++];if(f.category>2||f.state_class>4||(f.kind!=EntityKind::Numeric&&f.state_class!=0))return false;}if(f.decimals>7||!get_typed_value(b,p,f))return false;s.fields.push_back(std::move(f));}
  if(p!=b.size()||(!s.extended&&!typed(s)))return false;
  out=std::move(s);return true;
 }

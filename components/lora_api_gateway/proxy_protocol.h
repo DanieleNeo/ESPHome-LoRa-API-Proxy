@@ -7,7 +7,7 @@
 #include <vector>
 #include <utility>
 #include <set>
-#include "../lora_api_wire/wire.h"
+#include "../lora_api_wire/control.h"
 
 namespace esphome::lora_api_gateway::protocol {
 using Bytes = std::vector<uint8_t>;
@@ -50,6 +50,7 @@ struct Entity {
   float value=std::numeric_limits<float>::quiet_NaN();
   lora_api_wire::EntityKind kind=lora_api_wire::EntityKind::Numeric;std::string text;bool text_valid=false;
   float minimum=0,maximum=0,step=0;
+  std::vector<std::string> options;
   bool valid() const { return received && (kind==lora_api_wire::EntityKind::Text?text_valid:std::isfinite(value)); }
   void receive_text(const std::string &v,bool valid_text,uint32_t now){bool old=valid();dirty=dirty||old!=valid_text||(valid_text&&text!=v);received=true;text_valid=valid_text;text=v;last_rx=now;}
   void receive(float v,uint32_t now) {
@@ -96,9 +97,10 @@ struct Node {
     }
   }
 };
-inline Message hello(const Node &n) { Bytes b;uint_field(b,1,1);uint_field(b,2,15);str_field(b,3,"LoRa API Proxy 0.6.0-alpha6");str_field(b,4,n.name);return {2,std::move(b)}; }
-inline Message device_info(const Node &n) { Bytes b;str_field(b,2,n.name);str_field(b,3,n.mac);str_field(b,4,"2026.11.0");str_field(b,6,"LoRa remote node (proxy)");str_field(b,8,"loraproxy.virtual_node");str_field(b,9,"0.6.0-alpha6");str_field(b,12,"LoRa API Proxy");str_field(b,13,n.friendly);return {10,std::move(b)}; }
+inline Message hello(const Node &n) { Bytes b;uint_field(b,1,1);uint_field(b,2,15);str_field(b,3,"LoRa API Proxy 0.6.0-alpha7");str_field(b,4,n.name);return {2,std::move(b)}; }
+inline Message device_info(const Node &n) { Bytes b;str_field(b,2,n.name);str_field(b,3,n.mac);str_field(b,4,"2026.11.0");str_field(b,6,"LoRa remote node (proxy)");str_field(b,8,"loraproxy.virtual_node");str_field(b,9,"0.6.0-alpha7");str_field(b,12,"LoRa API Proxy");str_field(b,13,n.friendly);return {10,std::move(b)}; }
 inline Message sensor_info(const Entity &e) { Bytes b;str_field(b,1,e.id);fixed_field(b,2,e.key);str_field(b,3,e.name);
+ if(e.kind==lora_api_wire::EntityKind::Select){if(!e.icon.empty())str_field(b,5,e.icon);for(const auto &o:e.options)str_field(b,6,o);if(e.category)uint_field(b,8,e.category);return {52,std::move(b)};}
  if(e.kind==lora_api_wire::EntityKind::Switch){if(!e.icon.empty())str_field(b,5,e.icon);if(e.category)uint_field(b,8,e.category);str_field(b,9,e.device_class);return {17,std::move(b)};}
  if(e.kind==lora_api_wire::EntityKind::Button){if(!e.icon.empty())str_field(b,5,e.icon);if(e.category)uint_field(b,7,e.category);str_field(b,8,e.device_class);return {61,std::move(b)};}
  if(e.kind==lora_api_wire::EntityKind::Number){if(!e.icon.empty())str_field(b,5,e.icon);if(e.category)uint_field(b,12,e.category);float_field(b,6,e.minimum);float_field(b,7,e.maximum);float_field(b,8,e.step);str_field(b,11,e.unit);str_field(b,13,e.device_class);return {49,std::move(b)};}
@@ -128,8 +130,20 @@ inline bool parse_command(const Message &m,uint32_t &key,float &value){
  }
  return got&&std::isfinite(value);
 }
+inline bool parse_select_command(const Message &m,uint32_t &key,std::string &option){
+ if(m.type!=54)return false;
+ size_t pos=0;bool got_key=false,got_option=false;key=0;option.clear();
+ while(pos<m.data.size()){
+  uint64_t tag;if(!read_varint(m.data,pos,tag))return false;
+  if(tag==13){if(got_key||m.data.size()-pos<4)return false;for(unsigned i=0;i<4;i++)key|=uint32_t(m.data[pos++])<<(8*i);got_key=true;}
+  else if(tag==18){uint64_t len;if(got_option||!read_varint(m.data,pos,len)||!len||len>lora_api_wire::MAX_TEXT_BYTES||len>m.data.size()-pos)return false;option.assign(reinterpret_cast<const char*>(m.data.data()+pos),size_t(len));pos+=size_t(len);got_option=true;}
+  else if(tag==24){uint64_t dev;if(!read_varint(m.data,pos,dev)||dev)return false;}else return false;
+ }
+ return got_key&&got_option&&lora_api_wire::valid_text(option);
+}
 inline Messages entities(const Node &n) {Messages m;for(const auto &e:n.sensors)m.push_back(sensor_info(e));if(n.bidirectional){m.push_back(number_info(n.power,-3,n.max_power,1));m.push_back(number_info(n.interval,60,600,1));m.push_back(button_info());if(n.immediate){m.push_back(ping_info());m.push_back(sensor_info(n.command_rtt));if(n.airtime){for(auto *e:{&n.airtime_used,&n.airtime_limit,&n.airtime_wait,&n.airtime_override})m.push_back(sensor_info(*e));if(n.lab_override_allowed){m.push_back(lab_button(true));m.push_back(lab_button(false));}}}m.push_back(command_info());}m.push_back({19,{}});return m;}
 inline Message sensor_state(const Entity &e) {Bytes b;fixed_field(b,1,e.key);
+ if(e.kind==lora_api_wire::EntityKind::Select){if(e.valid()&&lora_api_wire::select_allowed(e.value,e.options.size()))str_field(b,2,e.options[size_t(e.value)]);else uint_field(b,3,1);return {53,std::move(b)};}
  if(e.kind==lora_api_wire::EntityKind::Switch){if(e.valid())uint_field(b,2,e.value!=0);else uint_field(b,4,1);return {26,std::move(b)};}
  if(e.kind==lora_api_wire::EntityKind::Number){if(e.valid())float_field(b,2,e.value);else uint_field(b,3,1);return {50,std::move(b)};}
  if(e.kind==lora_api_wire::EntityKind::Binary){if(e.valid())uint_field(b,2,e.value!=0);else uint_field(b,3,1);return {21,std::move(b)};}
