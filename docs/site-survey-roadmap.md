@@ -1,6 +1,6 @@
 # LoRa Site Survey — roadmap
 
-Current implementation: alpha1 independent probe, alpha2 bounded shared gateway survey (legacy SX126x). See [alpha2 guide](shared-survey-052-alpha2.md) for what is implemented and remaining qualification.
+Current implementation: alpha1 independent probe and alpha4 exclusive high-performance GFSK shared gateway monitor (legacy SX126x). See [alpha4 guide](fast-monitor-052-alpha4.md) for what is implemented and remaining qualification.
 
 The site survey is optional and should be reusable independently of the API proxy. It must not bypass the radio scheduler, local regulatory policy, airtime accounting or authenticated migration.
 
@@ -19,3 +19,5 @@ Operational and Monitor are mutually exclusive on a shared radio. Spectrum Monit
 ## RF-BENCH 1 feasibility gate
 
 Before alpha4, measure the existing shared radio with normal/fast loop, RC/XOSC, BUSY timing and GFSK receive-only sweeps. See [RF-BENCH](rf-bench-052.md). Choose a backend and production acquisition plan only after examining field results.
+
+RF-BENCH1 field acquisition passed the initial speed gate. Alpha4 adopts that path; defer a complete driver replacement until backend portability or additional capabilities justify it.

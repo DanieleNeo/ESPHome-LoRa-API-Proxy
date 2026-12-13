@@ -3,14 +3,26 @@ import esphome.codegen as cg
 import esphome.config_validation as cv
 import esphome.final_validate as fv
 from esphome.const import CONF_ID
-from esphome.components import button, text_sensor
+from esphome.components import button, text_sensor, number, select
 from esphome.components.lora_api_gateway import Gateway
 DEPENDENCIES = ['esp32', 'lora_api_gateway', 'sx126x']
-AUTO_LOAD = ['button', 'text_sensor', 'lora_survey_core']
+AUTO_LOAD = ['button', 'text_sensor', 'number', 'select', 'lora_survey_core']
 ns = cg.esphome_ns.namespace('lora_gateway_survey')
 Survey = ns.class_('GatewaySurvey', cg.Component)
 SurveyButton = ns.class_('SurveyButton', button.Button)
 BW = {'31_25': 2, '62_5': 3, '125': 4, '250': 5}
+PROFILES = ['Ultra Fast', 'Fast', 'Balanced', 'Precision']
+GFSK_BW = ['39', '58.6', '117.3', '234.3']
+SurveyNumber = ns.class_('SurveyNumber', number.Number)
+SurveySelect = ns.class_('SurveySelect', select.Select)
+NUMBERS = [
+    ('start_control', 'LoRa survey start frequency', 863000, 870000, 'kHz'),
+    ('end_control', 'LoRa survey end frequency', 863000, 870000, 'kHz'),
+    ('step_control', 'LoRa survey frequency step', 25, 500, 'kHz'),
+    ('threshold_control', 'LoRa survey occupancy threshold', -127, -1, 'dBm'),
+    ('timeout_control', 'LoRa survey monitor timeout', 30, 1800, 's'),
+    ('fps_control', 'LoRa survey publication FPS', 1, 5, None),
+]
 def check(c):
     start,end,step=(c[k] for k in ('start_khz','end_khz','step_khz'))
     if end<start or (end-start)%step or (end-start)//step+1>144:
@@ -34,6 +46,14 @@ CONFIG_SCHEMA = cv.All(cv.Schema({
     cv.Optional('sweep_pause_ms',default=1500): cv.int_range(min=100,max=60000),
     cv.Optional('monitor_timeout_seconds',default=300): cv.int_range(min=30,max=1800),
     cv.Optional('threshold_dbm',default=-95): cv.int_range(min=-127,max=-1),
+    cv.Optional('profile',default='Balanced'): cv.one_of(*PROFILES),
+    cv.Optional('gfsk_bandwidth_khz'): cv.one_of(*GFSK_BW),
+    cv.Optional('publication_fps',default=2): cv.int_range(min=1,max=5),
+    cv.Optional('profile_control',default={'name':'LoRa survey profile'}): select.select_schema(SurveySelect),
+    cv.Optional('bandwidth_control',default={'name':'LoRa survey bandwidth'}): select.select_schema(SurveySelect),
+    cv.Optional('performance',default={'name':'LoRa survey performance'}): text_sensor.text_sensor_schema(entity_category='diagnostic'),
+    cv.Optional('hold_chunks',default=[{'name':'LoRa survey hold 1'},{'name':'LoRa survey hold 2'}]): cv.All(cv.ensure_list(text_sensor.text_sensor_schema()),cv.Length(min=2,max=2)),
+    **{cv.Optional(k,default={'name':name}): number.number_schema(SurveyNumber, **({'unit_of_measurement':unit} if unit else {})) for k,name,lo,hi,unit in NUMBERS},
     cv.Optional('status',default={'name':'LoRa survey status'}): text_sensor.text_sensor_schema(entity_category='diagnostic'),
     cv.Optional('start',default={'name':'LoRa survey start'}): button.button_schema(SurveyButton),
     cv.Optional('single',default={'name':'LoRa survey single sweep'}): button.button_schema(SurveyButton),
@@ -63,6 +83,15 @@ async def to_code(c):
     cg.add(var.set_busy_gpio(c['busy_gpio']));cg.add(var.set_dio1_gpio(c['dio1_gpio']))
     cg.add(var.set_plan(c['start_khz'],c['end_khz'],c['step_khz'],BW[c['bandwidth_khz']],c['samples_per_bin'],c['settle_ms'],c['sample_spacing_ms'],c['sweep_pause_ms'],-2*c['threshold_dbm']))
     cg.add(var.set_monitor_timeout(c['monitor_timeout_seconds']))
+    cg.add(var.set_profile(PROFILES.index(c['profile'])))
+    cg.add(var.set_publish_fps(c['publication_fps']))
+    cg.add(var.set_gfsk_bw(GFSK_BW.index(c['gfsk_bandwidth_khz']) if 'gfsk_bandwidth_khz' in c else BW[c['bandwidth_khz']]-2))
+    cg.add(var.set_profile_select(await select.new_select(c['profile_control'],var,0,options=PROFILES)))
+    cg.add(var.set_bw_select(await select.new_select(c['bandwidth_control'],var,1,options=[x+' kHz' for x in GFSK_BW])))
+    for i,(k,name,lo,hi,unit) in enumerate(NUMBERS):
+        cg.add(var.set_number(i,await number.new_number(c[k],var,i,min_value=lo,max_value=hi,step=1)))
+    cg.add(var.set_performance(await text_sensor.new_text_sensor(c['performance'])))
+    for i,chunk in enumerate(c['hold_chunks']): cg.add(var.set_hold_chunk(i,await text_sensor.new_text_sensor(chunk)))
     cg.add(var.set_status(await text_sensor.new_text_sensor(c['status'])))
     await button.new_button(c['start'],var,1);await button.new_button(c['single'],var,2);await button.new_button(c['stop'],var,0);await button.new_button(c['benchmark'],var,3)
     for i,chunk in enumerate(c['chunks']): cg.add(var.set_chunk(i,await text_sensor.new_text_sensor(chunk)))

@@ -1,3 +1,9 @@
+# 0.5.2-alpha4 — High Performance Spectrum Analyzer
+
+- Shared legacy gateway monitor now uses the RF-BENCH1 GFSK/XOSC microsecond path and bounded high-frequency loop slices; default Balanced, Fast, Ultra Fast and Precision presets, runtime frequency plan, RX bandwidth, threshold, timeout and publication FPS. Old YAML accepted; sampling/spacing/pause replaced by presets.
+- Optimized linear-power LUT statistics, latest complete frame rate limiting, session Max Hold across all acquired sweeps (two additional optional chunks), browser FPS, display zoom and gateway controls card. No protocol, tracker, NVS, policy or native gateway/manager version change. Standalone acquisition unchanged; original benchmark retained.
+- Host regression including 1000 simulated full sweeps, LUT comparison and coherent hold decoding. Target build, physical speed, RF calibration, native async support and remote coordination remain open. See `docs/fast-monitor-052-alpha4.md`.
+
 # 0.5.2-rf-bench1 — Experimental acquisition benchmark (alpha3 overlay)
 
 - Add an explicit gateway RF benchmark button and bounded exclusive RX-only test suite: 12 cases, 28 fixed 141-bin sweeps, normal/fast loop, RC/XOSC standby, separate BUSY polling comparison, LoRa/GFSK, multiple sample counts and settle/spacing comparisons.

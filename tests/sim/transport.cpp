@@ -421,6 +421,48 @@ static void test_rf_bench(const Key &key){
  (void)key;
 #endif
 }
+static void test_fast_monitor(const Key &key){
+#if !LAP_NATIVE_ASYNC
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;clock_us_extra=0;
+ sx126x::SX126x radio;Gateway gw;gw.init(&radio,key,1);
+ class InstrumentedSurvey:public lora_gateway_survey::GatewaySurvey {public:
+  unsigned acquired()const{return acquired_;}unsigned published()const{return published_;}
+  unsigned profile()const{return profile_;}uint32_t first()const{return first_;}
+  const std::vector<uint8_t>& hold()const{return hold_;}
+ } survey;
+ text_sensor::TextSensor status,perf;std::array<text_sensor::TextSensor,6> chunks;std::array<text_sensor::TextSensor,2> hold;
+ survey.set_gateway(&gw);survey.set_busy_gpio(13);survey.set_dio1_gpio(14);survey.set_status(&status);survey.set_performance(&perf);
+ for(unsigned i=0;i<6;++i)survey.set_chunk(i,&chunks[i]);
+ for(unsigned i=0;i<2;++i)survey.set_hold_chunk(i,&hold[i]);
+ survey.set_monitor_timeout(1800);survey.setup();
+ survey.control(2,25);survey.start(false);assert(!gw.survey_owned()&&status.published=="Gateway mode - invalid survey settings");
+ survey.control(2,50);survey.choose_profile(0);survey.set_publish_fps(1);
+ const auto tx=gw.radio_tx_count();const auto nvs=nvs_values;
+ survey.start(false);survey.loop();assert(gw.survey_owned()&&radio.packet_type==0&&HighFrequencyLoopRequester::active==1);
+ survey.choose_profile(3);survey.control(0,868000);assert(survey.profile()==0&&survey.first()==863000);
+ for(unsigned i=0;i<1000000&&survey.acquired()<1000;++i){
+  // One high-energy sweep among skipped frames must survive in Max Hold.
+  radio.survey_raw=survey.acquired()>=1&&survey.acquired()<=3?100:220;
+  ++clock_ms;gw.loop();survey.loop();
+ }
+ assert(survey.acquired()>=1000&&survey.published()>1&&survey.published()<survey.acquired());
+ assert(survey.hold().size()==141&&std::all_of(survey.hold().begin(),survey.hold().end(),[](uint8_t x){return x==100;}));
+ assert(hold[0].published.find("64646464")!=std::string::npos&&hold[1].published.find("64646464")!=std::string::npos);
+ assert(gw.survey_owned()&&gw.radio_tx_count()==tx&&nvs_values==nvs&&radio.packet_type==0);
+ for(const auto &f:radio.spi_frames)assert(f[0]==0x80||f[0]==0x08||f[0]==0x02||f[0]==0x8b||f[0]==0x86||f[0]==0x82||f[0]==0x8a||f[0]==0x8c||f[0]==0x11||f[0]==0x15);
+ survey.stop();assert(!gw.survey_owned()&&radio.packet_type==1&&HighFrequencyLoopRequester::active==0);
+ survey.control(0,869400);survey.control(1,869650);survey.control(2,25);
+ for(unsigned p=0;p<4;++p){survey.choose_profile(p);survey.choose_bw(p);survey.start(true);
+  for(int i=0;i<10000&&status.published!="Gateway mode - sweep complete";++i){++clock_ms;gw.loop();survey.loop();}
+  assert(survey.acquired()==1&&survey.published()==1&&!gw.survey_owned()&&radio.packet_type==1);
+  assert(chunks[0].published.find(":869400:25:11:")!=std::string::npos);
+  assert(survey.hold().size()==11&&survey.hold()[0]==220);
+ }
+ std::cout<<"PASS: 1000 full 141-bin GFSK sweeps, publication throttle, hold across skipped frames, runtime validation and locking, four profiles/BWs, narrow scan, zero TX/NVS writes, restore LoRa\n";
+#else
+ (void)key;
+#endif
+}
 static void test_shared_survey(const Key &key){
  nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;
  sx126x::SX126x radio;Gateway gw;gw.init(&radio,key,1);
@@ -434,10 +476,10 @@ static void test_shared_survey(const Key &key){
  assert(!survey.is_failed()&&status.published=="Gateway mode - idle");
  survey.start(true);dio_gpio=true;for(int i=0;i<150;++i){++clock_ms;gw.loop();survey.loop();}assert(!gw.survey_owned()&&radio.spi_frames.empty());dio_gpio=false;
  for(int i=0;i<500;++i){++clock_ms;gw.loop();survey.loop();}
- assert(!gw.survey_owned()&&status.published=="Gateway mode - sweep complete"&&radio.frequency==868300000);
+ assert(!gw.survey_owned()&&status.published=="Gateway mode - sweep complete"&&radio.frequency==868300000&&radio.packet_type==1);
  assert(chunks[0].published=="1234:1:868250:50:3:c8c8c800c8c8c800c8c8c800");
  for(const auto &f:radio.spi_frames)assert(f[0]!=0x83&&f[0]!=0xd1&&f[0]!=0xd2);
- survey.start(false);survey.loop();assert(gw.survey_owned()&&!gw.can_apply_local_power()&&!gw.request_profile(Phy{868500,125,7,5,8}));survey.stop();assert(!gw.survey_owned());
+ survey.start(false);survey.loop();assert(gw.survey_owned()&&radio.packet_type==0&&!gw.can_apply_local_power()&&!gw.request_profile(Phy{868500,125,7,5,8}));survey.stop();assert(!gw.survey_owned());
  survey.start(true);radio.bad_survey_sample=true;for(int i=0;i<80;++i){++clock_ms;gw.loop();survey.loop();}assert(!gw.survey_owned()&&status.published=="Survey RSSI read failed");radio.bad_survey_sample=false;
  survey.start(true);survey.loop();radio.bad_restore_sample=true;survey.stop();assert(gw.survey_owned()&&status.published.find("Radio restore failed")==0);radio.bad_restore_sample=false;
  for(int i=0;i<5100;++i){++clock_ms;gw.loop();survey.loop();}assert(!gw.survey_owned()&&status.published=="Gateway mode - restored after error");
@@ -447,7 +489,8 @@ static void test_shared_survey(const Key &key){
  // Overlong exclusive scan must abort without publishing an incomplete frame.
  const auto prior_frame=chunks[0].published;
  survey.set_plan(863000,870000,50,3,32,15,10,1500,190);survey.set_monitor_timeout(30);survey.start(true);
- for(int i=0;i<30500;++i){++clock_ms;gw.loop();survey.loop();}
+ // Artificially starve the scheduler to exercise the deadline before completion.
+ for(int i=0;i<31;++i){clock_ms+=1000;gw.loop();survey.loop();}
  assert(!gw.survey_owned()&&status.published=="Gateway mode - monitor safety timeout"&&chunks[0].published==prior_frame);
  // Continuous monitoring retains ownership through multiple frames and exits at the absolute deadline.
  survey.set_plan(868250,868350,50,3,4,10,5,1500,190);survey.start(false);survey.loop();assert(gw.survey_owned());
@@ -681,7 +724,7 @@ int main(){
  j.scan=false;assert(!decode_join(encode_join(j),decoded));
  j.profile.frequency=868300000;j.profile.sf=12;assert(!decode_join(encode_join(j),decoded));
  std::cout<<"PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile\n";
- test_shared_survey(key);test_rf_bench(key);test_airtime_recovery(key);test_restart_admission(key);test_restart_hint(key,false);test_restart_hint(key,true);
+ test_shared_survey(key);test_fast_monitor(key);test_rf_bench(key);test_airtime_recovery(key);test_restart_admission(key);test_restart_hint(key,false);test_restart_hint(key,true);
  test_multi_restart_hint(key,false);test_multi_restart_hint(key,true);
  test_multi(key,false);test_multi(key,true);test_phy_migration(key);test_scan_profiles(key);
  test_transaction_restart(key,false,false);test_transaction_restart(key,false,true);test_transaction_restart(key,true,false);test_transaction_restart(key,true,true);

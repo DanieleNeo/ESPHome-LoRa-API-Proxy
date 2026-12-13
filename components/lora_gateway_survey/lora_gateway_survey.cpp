@@ -13,22 +13,25 @@ void GatewaySurvey::setup(){
 #if LAP_NATIVE_ASYNC
  publish("Unsupported shared driver; use standalone survey");mark_failed();return;
 #endif
- boot_=esp_random();if(!boot_)boot_=1;readings_.reserve(samples_);bins_.reserve(MAX_BINS);
+ boot_=esp_random();if(!boot_)boot_=1;readings_.reserve(64);bins_.reserve(MAX_BINS);latest_.reserve(MAX_BINS);hold_.reserve(MAX_BINS);
  for(auto *s:chunks_)if(s)s->publish_state("");
+ for(auto *h:hold_chunks_)if(h)h->publish_state("");
+ publish_controls();if(performance_)performance_->publish_state("Idle");
  publish("Gateway mode - idle");
 }
 bool GatewaySurvey::ready(){
- if(!bench_active_){const auto t=millis();while(gpio_get_level(static_cast<gpio_num_t>(busy_gpio_))){if(uint32_t(millis()-t)>=30)return false;delay(1);}return true;}
- const auto t=esp_timer_get_time();const bool fast=rf_bench::CASES[bench_case_].micro_busy;
+ if(!bench_active_&&!monitor_configured_){const auto t=millis();while(gpio_get_level(static_cast<gpio_num_t>(busy_gpio_))){if(uint32_t(millis()-t)>=30)return false;delay(1);}return true;}
+ const auto t=esp_timer_get_time();const bool fast=!bench_active_||rf_bench::CASES[bench_case_].micro_busy;
  while(gpio_get_level(static_cast<gpio_num_t>(busy_gpio_))){if(esp_timer_get_time()-t>=30000)return false;if(fast)delayMicroseconds(10);else delay(1);}
- bench_metrics_.stats[rf_bench::BUSY].add(esp_timer_get_time()-t);return true;
+ if(bench_active_)bench_metrics_.stats[rf_bench::BUSY].add(esp_timer_get_time()-t);
+ return true;
 }
 bool GatewaySurvey::write(std::initializer_list<uint8_t> bytes){
 #if LAP_NATIVE_ASYNC
  (void)bytes;return false;
 #else
  if(!gateway_->survey_owned()||bytes.size()==0)return false;
- switch(*bytes.begin()){case 0x80:case 0x08:case 0x02:case 0x8b:case 0x86:case 0x82:break;case 0x8a:case 0x8c:if(!bench_active_)return false;break;default:return false;}
+ switch(*bytes.begin()){case 0x80:case 0x08:case 0x02:case 0x8b:case 0x86:case 0x82:break;case 0x8a:case 0x8c:if(!bench_active_&&!monitor_configured_)return false;break;default:return false;}
  const auto t=bench_active_?esp_timer_get_time():0;
  if(!ready())return false;
  auto *r=gateway_->survey_radio();const auto spi=bench_active_?esp_timer_get_time():0;r->enable();for(auto x:bytes)r->transfer_byte(x);r->disable();
@@ -57,9 +60,9 @@ bool GatewaySurvey::acquire(){
  if(!write({0x80,0})||!write({0x08,0,0,0,0,0,0,0,0})||!write({0x02,0xff,0xff})||!write({0x8b,7,bw_,1,0})){fail("Survey setup failed");return false;}
  return true;
 }
-bool GatewaySurvey::tune_bin(){const auto f=pll_word(frequency_);return write({0x80,0})&&write({0x02,0xff,0xff})&&write({0x86,uint8_t(f>>24),uint8_t(f>>16),uint8_t(f>>8),uint8_t(f)})&&write({0x82,0xff,0xff,0xff});}
+bool GatewaySurvey::tune_bin(){const auto f=pll_word(frequency_);return write({0x80,1})&&write({0x02,0xff,0xff})&&write({0x86,uint8_t(f>>24),uint8_t(f>>16),uint8_t(f>>8),uint8_t(f)})&&write({0x82,0xff,0xff,0xff});}
 bool GatewaySurvey::release(){
- tuned_=false;readings_.clear();bench_fast_loop_.stop();bench_active_=false;
+ tuned_=false;readings_.clear();bench_fast_loop_.stop();monitor_fast_loop_.stop();monitor_configured_=false;bench_active_=false;
  if(!gateway_->survey_owned()){bench_verify_restore_=false;return true;}
  // Restore native cached PHY and all board-specific RX/TX parameters; verify RX
  // before unblocking the transport. If restoration fails, keep TX inhibited.
@@ -68,39 +71,93 @@ bool GatewaySurvey::release(){
  gateway_->survey_finish();restore_pending_=false;bench_verify_restore_=false;return true;
 }
 void GatewaySurvey::fail(const char *reason){if(bench_active_){bench_end(reason);return;}running_=false;bins_.clear();ESP_LOGE(TAG,"%s",reason);if(release())publish(reason);}
+void GatewaySurvey::publish_controls(){
+ const float values[]={float(first_),float(last_),float(step_),-float(threshold_)/2,float(timeout_ms_/1000u),float(fps_)};
+ for(unsigned i=0;i<controls_.size();++i)if(controls_[i])controls_[i]->publish_state(values[i]);
+ if(profile_select_)profile_select_->publish_state(size_t(profile_));
+ if(bw_select_)bw_select_->publish_state(size_t(bandwidth_));
+}
+void GatewaySurvey::control(unsigned index,float value){
+ if(is_failed()||running_||restore_pending_||!std::isfinite(value)||value< -127.0f||value>870000.0f||index>=controls_.size()){publish_controls();return;}
+ const long v=std::lround(value);
+ switch(index){case 0:if(v>=863000&&v<=870000)first_=uint32_t(v);break;
+ case 1:if(v>=863000&&v<=870000)last_=uint32_t(v);break;
+ case 2:if(v>=25&&v<=500)step_=uint32_t(v);break;
+ case 3:if(v>=-127&&v<=-1)threshold_=uint8_t(-2*v);break;
+ case 4:if(v>=30&&v<=1800)timeout_ms_=uint32_t(v)*1000u;break;
+ case 5:if(v>=1&&v<=5)fps_=unsigned(v);break;}
+ publish_controls();publish(valid_plan(first_,last_,step_)?"Gateway mode - survey settings staged":"Gateway mode - invalid range/alignment or >144 bins");
+}
+void GatewaySurvey::choose_profile(size_t index){if(!is_failed()&&!running_&&!restore_pending_&&index<fast_survey::PROFILES.size())profile_=unsigned(index);publish_controls();}
+void GatewaySurvey::choose_bw(size_t index){if(!is_failed()&&!running_&&!restore_pending_&&index<fast_survey::BW.size())bandwidth_=unsigned(index);publish_controls();}
 void GatewaySurvey::start(bool single){
  if(is_failed()||running_||restore_pending_)return;
- bins_.clear();readings_.clear();frequency_=first_;started_=due_=progress_due_=millis();tuned_=false;single_=single;running_=true;publish("Monitor requested - waiting for radio");
+ if(!valid_plan(first_,last_,step_)||profile_>=fast_survey::PROFILES.size()||bandwidth_>=fast_survey::BW.size()||fps_<1||fps_>5){publish("Gateway mode - invalid survey settings");return;}
+ const auto p=fast_survey::PROFILES[profile_];monitor_samples_=p.samples;monitor_settle_=p.settle_us;monitor_spacing_=p.spacing_us;
+ // Only 58.6 kHz was measured by RF-BENCH1. Use conservative settling on other bandwidths.
+ if(bandwidth_!=1)monitor_settle_=std::max<uint32_t>(monitor_settle_,1000u);
+ bins_.clear();latest_.clear();hold_.assign((last_-first_)/step_+1,255);readings_.clear();frequency_=first_;
+ started_=due_=progress_due_=millis();last_publish_=perf_due_=started_;acquired_=published_=last_published_acquired_=0;last_frame_us_=0;
+ tuned_=monitor_configured_=false;single_=single;running_=true;publish("Monitor requested - waiting for radio");
+ if(performance_)performance_->publish_state("Waiting for radio");
 }
 void GatewaySurvey::stop(){if(is_failed())return;if(bench_active_){bench_end("stopped");return;}running_=false;bins_.clear();if(release())publish("Gateway mode - idle");}
+bool GatewaySurvey::configure_monitor(){
+ // This is the same GFSK receive-only path qualified by RF-BENCH1.
+ monitor_configured_=true;bench_verify_restore_=true;
+ if(!write({0x80,1})||!write({0x8a,0})||!write({0x8b,0x00,0xc8,0x00,0x00,fast_survey::BW[bandwidth_],0x00,0x14,0x7b})||
+    !write({0x8c,0x00,0x20,0x00,0x00,0x00,0x00,0xff,0x01,0x00})||!bench_packet_type(0))return false;
+ monitor_fast_loop_.start();sweep_started_=monitor_due_=esp_timer_get_time();return true;
+}
+void GatewaySurvey::publish_frame(){
+ if(latest_.empty())return;
+ if(++seq_==0)++seq_;
+ for(unsigned i=0;i<chunks_.size();++i)if(chunks_[i])chunks_[i]->publish_state(encode_chunk(boot_,seq_,first_,step_,latest_,i));
+ for(unsigned i=0;i<hold_chunks_.size();++i)if(hold_chunks_[i])hold_chunks_[i]->publish_state(fast_survey::encode_hold(boot_,seq_,first_,step_,hold_,i));
+ ++published_;last_published_acquired_=acquired_;last_publish_=millis();
+}
+bool GatewaySurvey::monitor_step(){
+ if(esp_timer_get_time()<monitor_due_)return true;
+ if(!tuned_){if(!tune_bin())return false;tuned_=true;monitor_due_=esp_timer_get_time()+monitor_settle_;return true;}
+ uint8_t raw=0;if(!sample(raw)){fail("Survey RSSI read failed");return false;}
+ readings_.push_back(raw);monitor_due_=esp_timer_get_time()+monitor_spacing_;if(readings_.size()<monitor_samples_)return true;
+ const auto b=fast_survey::summarize(readings_,threshold_);bins_.push_back(b);readings_.clear();tuned_=false;
+ if(frequency_!=last_){frequency_+=step_;return true;}
+ for(size_t i=0;i<bins_.size();++i)hold_[i]=std::min(hold_[i],bins_[i].peak);
+ last_frame_us_=esp_timer_get_time()-sweep_started_;++acquired_;latest_.swap(bins_);bins_.clear();frequency_=first_;
+ // Latest-frame publication is rate-limited independently; Max Hold includes all sweeps.
+ if(single_)publish_frame();
+ if(single_){running_=false;if(release())publish("Gateway mode - sweep complete");return true;}
+ sweep_started_=monitor_due_=esp_timer_get_time();return true;
+}
 void GatewaySurvey::loop(){
  if(is_failed())return;
  const auto now=millis();
  if(restore_pending_){if(int32_t(now-due_)>=0&&release())publish("Gateway mode - restored after error");return;}
  if(!running_)return;
  if(bench_active_){bench_loop();return;}
- // Absolute deadline includes acquisition wait and all inter-sweep delays.
  if(uint32_t(now-started_)>=timeout_ms_){running_=false;bins_.clear();if(release())publish("Gateway mode - monitor safety timeout");return;}
- if(int32_t(now-due_)<0)return;
  if(!gateway_->survey_owned()){
+  if(int32_t(now-due_)<0)return;
   if(!acquire()){if(running_)due_=millis()+100;return;}
-  publish(single_?"Monitor - single sweep":"Monitor - continuous RX only");
+  if(!configure_monitor()){fail("GFSK monitor setup failed");return;}
+  publish(single_?"Monitor - single sweep":"Monitor - continuous RX only");sweep_started_=monitor_due_=esp_timer_get_time();
  }
  if(int32_t(now-progress_due_)>=0){
   if(status_)status_->publish_state(std::string(single_?"Monitor - single sweep; ":"Monitor - spectrum; ")+std::to_string(bins_.size())+"/"+std::to_string((last_-first_)/step_+1)+" bins; "+std::to_string((timeout_ms_-uint32_t(now-started_)+999u)/1000u)+" s remaining");
   progress_due_=now+1000u;
  }
- if(!tuned_){if(!tune_bin()){fail("Survey retune failed");return;}tuned_=true;due_=millis()+settle_;return;}
- uint8_t raw=0;if(!sample(raw)){fail("Survey RSSI read failed");return;}
- readings_.push_back(raw);due_=millis()+spacing_;if(readings_.size()<samples_)return;
- bins_.push_back(summarize(readings_,threshold_));readings_.clear();tuned_=false;
- if(frequency_!=last_){frequency_+=step_;return;}
- if(++seq_==0)++seq_;
- for(unsigned i=0;i<chunks_.size();++i)if(chunks_[i])chunks_[i]->publish_state(encode_chunk(boot_,seq_,first_,step_,bins_,i));
- ESP_LOGD(TAG,"Sweep %u complete; %u bins",unsigned(seq_),unsigned(bins_.size()));bins_.clear();frequency_=first_;
- if(single_){running_=false;if(release())publish("Gateway mode - sweep complete");}else{publish("Monitor - sweep complete; RX only");due_=millis()+pause_;}
+ if(performance_&&uint32_t(now-perf_due_)>=1000u){performance_->publish_state(std::to_string(acquired_)+" acquired; "+std::to_string(published_)+" published; last acquisition "+std::to_string(last_frame_us_/1000)+" ms; BW "+std::to_string(fast_survey::BW_HZ[bandwidth_])+" Hz");perf_due_=now;}
+ // Publish a coherent latest frame outside the time-bounded acquisition slice.
+ if(acquired_!=last_published_acquired_&&(published_==0||uint32_t(now-last_publish_)>=1000u/fps_))publish_frame();
+ const auto slice=esp_timer_get_time();
+ do{
+  const auto t=esp_timer_get_time();
+  if(t<monitor_due_){if(monitor_due_-t>1000||monitor_due_-slice>=rf_bench::SLICE_US)break;delayMicroseconds(uint32_t(monitor_due_-t));}
+  if(!monitor_step()){if(running_)fail("Survey retune failed");return;}
+ }while(running_&&esp_timer_get_time()-slice<rf_bench::SLICE_US);
 }
-void GatewaySurvey::dump_config(){ESP_LOGCONFIG(TAG,"Shared gateway survey 0.5.2-alpha3-rfbench1: %u-%u kHz; RX only",unsigned(first_),unsigned(last_));}
+void GatewaySurvey::dump_config(){ESP_LOGCONFIG(TAG,"Shared gateway survey 0.5.2-alpha4: %u-%u kHz; GFSK RX only",unsigned(first_),unsigned(last_));}
 }
 
 namespace esphome::lora_gateway_survey {

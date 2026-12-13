@@ -10,3 +10,7 @@ status: sensor.loragw866_lora_survey_status
 start: button.loragw866_lora_survey_start
 single: button.loragw866_lora_survey_single_sweep
 stop: button.loragw866_lora_survey_stop
+hold_entities:
+  - sensor.loragw866_lora_survey_hold_1
+  - sensor.loragw866_lora_survey_hold_2
+performance: sensor.loragw866_lora_survey_performance

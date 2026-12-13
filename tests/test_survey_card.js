@@ -16,3 +16,8 @@ card.q('start').onclick();card.q('single').onclick();card.q('stop').onclick();
 assert.deepStrictEqual(calls.map(x=>x[2].entity_id),['button.start','button.single','button.stop']);
 const standalone=new Card();standalone.setConfig({...config,single:undefined});assert(standalone.q('single').hidden);
 console.log('PASS: shared card optional single sweep button, service wiring, live status before first frame and standalone compatibility');
+const hold=['1234:1:868250:50:3:c0bfc8','1234:1:868400:50:0:'];
+assert.deepStrictEqual(Array.from(context.decodeLoRaHold(hold,x)),[-96,-95.5,-100]);
+assert(!context.decodeLoRaHold([hold[0],hold[1].replace('1234:1:','1234:2:')],x));
+assert(!context.decodeLoRaHold([hold[0].replace('c0bfc8','c0bfd0'),hold[1]],x));
+console.log('PASS: authoritative session Max Hold decoding, frame coherence and peak validation');

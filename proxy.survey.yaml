@@ -131,11 +131,9 @@ lora_gateway_survey:
   start_khz: 863000
   end_khz: 870000
   step_khz: 50
-  bandwidth_khz: '62_5'
-  samples_per_bin: 8
-  settle_ms: 15
-  sample_spacing_ms: 10
-  sweep_pause_ms: 250
+  profile: Balanced
+  gfsk_bandwidth_khz: '58.6'
+  publication_fps: 2
   monitor_timeout_seconds: 300
   threshold_dbm: -95
   chunks:
