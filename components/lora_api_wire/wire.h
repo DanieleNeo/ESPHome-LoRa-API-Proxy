@@ -17,9 +17,16 @@ inline uint32_t get32(const uint8_t *p){return uint32_t(p[0])|(uint32_t(p[1])<<8
 inline bool putstr(Bytes &b,const std::string &s,size_t max){if(s.size()>max)return false;b.push_back(uint8_t(s.size()));b.insert(b.end(),s.begin(),s.end());return true;}
 inline bool getstr(const Bytes &b,size_t &p,std::string &s,size_t max){if(p>=b.size())return false;size_t n=b[p++];if(n>max||n>b.size()-p)return false;s.assign(reinterpret_cast<const char*>(b.data()+p),n);p+=n;return s.find('\0')==std::string::npos;}
 inline bool valid_id(const std::string &s,bool hostname=false){if(s.empty()||s.size()>31)return false;for(char c:s)if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c==(hostname?'-':'_')))return false;return true;}
-struct Field {std::string id,name,unit,cls;uint8_t decimals=0;float value=std::numeric_limits<float>::quiet_NaN();};
+enum class EntityKind:uint8_t { Numeric=0, Binary=1, Text=2 };
+constexpr size_t MAX_TEXT_BYTES=64;
+struct Field {
+ std::string id,name,unit,cls;uint8_t decimals=0;float value=std::numeric_limits<float>::quiet_NaN();
+ EntityKind kind=EntityKind::Numeric;std::string text;bool text_valid=false;
+ Field()=default;
+ Field(std::string i,std::string n,std::string u,std::string c,uint8_t d,float v):id(std::move(i)),name(std::move(n)),unit(std::move(u)),cls(std::move(c)),decimals(d),value(v){}
+};
 struct Snapshot {std::string name,friendly;std::vector<Field> fields;};
-inline bool encode(const Snapshot &s,Bytes &b){b.clear();if(!valid_id(s.name,true)||!putstr(b,s.name,31)||!putstr(b,s.friendly,63)||s.fields.empty()||s.fields.size()>MAX_ENTITIES)return false;b.push_back(s.fields.size());std::set<std::string> ids;for(const auto &f:s.fields){if(!valid_id(f.id)||!ids.insert(f.id).second||!putstr(b,f.id,31)||!putstr(b,f.name,63)||!putstr(b,f.unit,16)||!putstr(b,f.cls,24)||f.decimals>7)return false;b.push_back(f.decimals);uint32_t bits;std::memcpy(&bits,&f.value,4);put32(b,bits);}return b.size()<=CHUNK*MAX_CHUNKS;}
+inline bool encode(const Snapshot &s,Bytes &b){b.clear();if(!valid_id(s.name,true)||!putstr(b,s.name,31)||!putstr(b,s.friendly,63)||s.fields.empty()||s.fields.size()>MAX_ENTITIES)return false;b.push_back(s.fields.size());std::set<std::string> ids;for(const auto &f:s.fields){if(f.kind!=EntityKind::Numeric||!valid_id(f.id)||!ids.insert(f.id).second||!putstr(b,f.id,31)||!putstr(b,f.name,63)||!putstr(b,f.unit,16)||!putstr(b,f.cls,24)||f.decimals>7)return false;b.push_back(f.decimals);uint32_t bits;std::memcpy(&bits,&f.value,4);put32(b,bits);}return b.size()<=CHUNK*MAX_CHUNKS;}
 inline bool decode(const Bytes &b,Snapshot &out){Snapshot s;size_t p=0;if(!getstr(b,p,s.name,31)||!valid_id(s.name,true)||!getstr(b,p,s.friendly,63)||p>=b.size())return false;size_t n=b[p++];if(n==0||n>MAX_ENTITIES)return false;std::set<std::string> ids;for(size_t i=0;i<n;i++){Field f;if(!getstr(b,p,f.id,31)||!valid_id(f.id)||!ids.insert(f.id).second||!getstr(b,p,f.name,63)||!getstr(b,p,f.unit,16)||!getstr(b,p,f.cls,24)||b.size()-p<5)return false;f.decimals=b[p++];if(f.decimals>7)return false;uint32_t bits=get32(b.data()+p);p+=4;std::memcpy(&f.value,&bits,4);if(!std::isfinite(f.value))f.value=std::numeric_limits<float>::quiet_NaN();s.fields.push_back(std::move(f));}if(p!=b.size())return false;out=std::move(s);return true;}
 // v1–v4 share this authenticated, fixed-size little-endian wire header.
 // Do not change field sizes without a protocol version bump.

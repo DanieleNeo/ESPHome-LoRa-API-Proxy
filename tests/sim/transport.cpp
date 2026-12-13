@@ -603,6 +603,36 @@ static void test_auto_catalog(const Key &key){
  invalid=n.catalog();invalid.fields.clear();for(int i=0;i<16;i++)invalid.fields.push_back({"s"+std::to_string(i),std::string(63,'x'),"","",0,0});assert(lora_api_node::validate_catalog(invalid));
  App.sensors.clear();air.clear();std::cout<<"PASS: automatic catalog, native metadata, deterministic ordering, exclusions, unchanged wire/gateway, compact values, GNSS opt-in and fail-closed descriptor validation\n";
 }
+static void test_typed_catalog(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};
+ sensor::Sensor temperature;temperature.object_id="temp";temperature.name="Temperature";temperature.state=20;
+ binary_sensor::BinarySensor door,hidden;door.object_id="door";door.name="Door";door.device_class="door";door.state=false;hidden.object_id="hidden";hidden.name="Hidden";hidden.internal=true;
+ text_sensor::TextSensor msg,excluded;msg.object_id="message";msg.name="Message";msg.state="Ready";excluded.object_id="excluded";excluded.name="Excluded";
+ App.sensors={&temperature};App.binary_sensors={&door,&hidden};App.text_sensors={&msg,&excluded};
+ sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");Node n;n.exclude_entity("excluded");n.init_auto(&nr,key);assert(!n.is_failed()&&n.catalog().fields.size()==3);
+ step(g,n,gr,nr,25000,key);assert(g.radio_associated()&&g.state().online);
+ auto &v=g.state().sensors;assert(v[0].kind==EntityKind::Binary&&v[0].valid()&&v[0].value==0&&v[1].kind==EntityKind::Text&&v[1].text=="Ready"&&v[1].valid()&&v[2].value==20);
+ assert(p::sensor_info(v[0]).type==12&&p::sensor_info(v[1]).type==18&&p::sensor_state(v[0]).type==21&&p::sensor_state(v[1]).type==27);
+ door.state=true;msg.state="";temperature.state=21;n.force_snapshot();step(g,n,gr,nr,6000,key);assert(v[0].value==1&&v[1].valid()&&v[1].text.empty()&&v[2].value==21);
+ door.valid=false;msg.state=std::string(65,'x');n.force_snapshot();step(g,n,gr,nr,6000,key);assert(!v[0].valid()&&!v[1].valid()&&v[2].valid());
+ App.sensors.clear();App.binary_sensors.clear();App.text_sensors.clear();air.clear();std::cout<<"PASS: end-to-end typed automatic discovery, exclusions, compact binary/text values, missing state and oversized text isolation\n";
+}
+static void test_lab_channels(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};
+ sensor::Sensor temp;temp.state=20;sx126x::SX126x gr,nr;Gateway g;Node n;
+ g.set_policy(14,36000,2);g.add_lab_channel(868300);g.add_lab_channel(865000);g.add_lab_channel(869525);
+ g.init(&gr,key,1);g.set_discovery(true,true,"home");n.init(&nr,key,&temp,true,"home","tracker",true);
+ step(g,n,gr,nr,25000,key);assert(g.radio_associated());
+ const Phy target{865000,250,8,5,8};assert(g.request_profile(target));step(g,n,gr,nr,15000,key);assert(!g.migrating()&&g.active_phy()==Phy{}); // local node has not opted into the extended channel
+ n.add_lab_channel(868300);n.add_lab_channel(865000);n.add_lab_channel(869525);
+ assert(g.request_profile(target));step(g,n,gr,nr,16000,key);assert(!g.migrating()&&g.active_phy()==target&&nr.frequency==865000000&&g.radio_associated());
+ assert(nvs_values["lap_channel/preferred"]==phy_code(target));
+ air.clear();Gateway restarted;restarted.set_policy(14,36000,2);restarted.add_lab_channel(868300);restarted.add_lab_channel(865000);restarted.add_lab_channel(869525);restarted.init(&gr,key,2);restarted.set_discovery(true,true,"home");
+ assert(restarted.active_phy()==target);n.force_snapshot();step(restarted,n,gr,nr,150000,key);assert(restarted.radio_associated()&&restarted.active_phy()==target&&nr.frequency==865000000);
+ assert(restarted.request_profile(Phy{}));step(restarted,n,gr,nr,18000,key);assert(restarted.active_phy()==Phy{}&&nr.frequency==868300000);
+ assert(restarted.request_profile({869525,250,7,5,8}));step(restarted,n,gr,nr,16000,key);assert(restarted.active_channel()==869525&&nr.frequency==869525000);
+ air.clear();std::cout<<"PASS: laboratory migration rejection/commit, persisted extended PHY, restart rendezvous, return to bootstrap and lab-only bandwidth at 869.525 MHz\n";
+}
 int main(){
  Key key{};key.fill(42);sx126x::SX126x gr,nr;sensor::Sensor sensor;sensor.state=3.8f;Gateway g;Node n;g.init(&gr,key,1);n.init(&nr,key,&sensor);
  step(g,n,gr,nr,18000,key);assert(g.state().online&&g.state().immediate&&g.state().max_power==14&&g.state().power.value==10);
@@ -805,7 +835,7 @@ int main(){
  test_multi_restart_hint(key,false);test_multi_restart_hint(key,true);
  test_multi(key,false);test_multi(key,true);test_phy_migration(key);test_scan_profiles(key);
  test_transaction_restart(key,false,false);test_transaction_restart(key,false,true);test_transaction_restart(key,true,false);test_transaction_restart(key,true,true);
- test_auto_catalog(key);
+ test_auto_catalog(key);test_typed_catalog(key);test_lab_channels(key);
  std::cout<<"PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection\n";
  std::cout<<"PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend "<<RadioTx::mode()<<"\n";
 }

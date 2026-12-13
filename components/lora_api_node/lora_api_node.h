@@ -1,6 +1,17 @@
 #pragma once
 #include "esphome/core/component.h"
+#ifdef USE_SENSOR
 #include "esphome/components/sensor/sensor.h"
+#else
+namespace esphome::sensor {class Sensor;}
+#endif
+#include <functional>
+#ifdef USE_BINARY_SENSOR
+#include "esphome/components/binary_sensor/binary_sensor.h"
+#endif
+#ifdef USE_TEXT_SENSOR
+#include "esphome/components/text_sensor/text_sensor.h"
+#endif
 #include "esphome/components/sx126x/sx126x.h"
 #include "esphome/components/lora_api_wire/crypto.h"
 #include "nmea_fix.h"
@@ -14,6 +25,7 @@ class LoraApiNode : public Component {
   void set_discovery(bool enabled,const std::string &network){discovery_enabled_=enabled;network_=network;}
   void set_scan_discovery(bool scan){scan_discovery_=scan;}
   void set_channel_mask(uint16_t m){channel_mask_=m;}
+  void add_lab_channel(uint32_t f){channel_mask_.add_lab(f);}
   void set_scan_presets(uint8_t m){scan_presets_=m;}
   bool profile_allowed(const lora_api_wire::Phy &p)const{return p.valid(channel_mask_)&&(!scan_discovery_||lora_api_wire::scan_phy_allowed(p,channel_mask_,scan_presets_));}
   void set_radio(sx126x::SX126x *r){radio_=r;}
@@ -25,7 +37,10 @@ class LoraApiNode : public Component {
   void set_auto_discovery(bool enabled){auto_discovery_=enabled;}
   void set_nmea_fix_guard(bool enabled){nmea_fix_guard_=enabled;}
   void exclude_sensor(sensor::Sensor *s){excluded_.push_back(s);}
-  void add_sensor(sensor::Sensor *s,const std::string &id,const std::string &name,const std::string &unit,const std::string &cls,unsigned decimals){sources_.push_back(s);snapshot_.fields.push_back({id,name,unit,cls,uint8_t(decimals),NAN});}
+  void exclude_entity(const std::string &id){excluded_ids_.push_back(id);}
+ #ifdef USE_SENSOR
+  void add_sensor(sensor::Sensor *s,const std::string &id,const std::string &name,const std::string &unit,const std::string &cls,unsigned decimals){sources_.push_back([s](lora_api_wire::Field &f){f.value=s->has_state()?s->state:NAN;});snapshot_.fields.push_back({id,name,unit,cls,uint8_t(decimals),NAN});}
+#endif
   void receive_packet(const std::vector<uint8_t>&packet,float rssi,float snr);
   // ByteView in newer ESPHome is borrowed; copy before entering the common decoder.
   template<class Packet> void receive_packet(const Packet &packet,float rssi,float snr){receive_packet(std::vector<uint8_t>(packet.begin(),packet.end()),rssi,snr);}
@@ -35,11 +50,11 @@ class LoraApiNode : public Component {
  protected:
   bool prepare_catalog();
   bool auto_discovery_=false,nmea_fix_guard_=true;
-  std::vector<sensor::Sensor*> excluded_;
+  std::vector<sensor::Sensor*> excluded_;std::vector<std::string> excluded_ids_;
   enum class TxKind { None, Snapshot, Receipt, CommandReceipt, JoinRequest, JoinConfirm };
   TxKind tx_kind_=TxKind::None;
   void finish_tx();
-  uint16_t channel_mask_=lora_api_wire::ALL_CHANNELS;
+  lora_api_wire::ChannelPlan channel_mask_=lora_api_wire::ALL_CHANNELS;
   uint8_t scan_presets_=lora_api_wire::ALL_SCAN_PRESETS;
   uint32_t active_channel_=lora_api_wire::BOOTSTRAP_KHZ, pending_channel_=0, channel_deadline_=0, switch_due_=0;
   bool channel_trial_=false, channel_switch_ready_=false, channel_recover_=false;
@@ -78,6 +93,6 @@ class LoraApiNode : public Component {
   int8_t power_=10;
   unsigned retry_=0;
   bool waiting_=false,receipt_pending_=false,force_full_=true;
-  sx126x::SX126x *radio_=nullptr;lora_api_wire::Key key_{};lora_api_wire::Snapshot snapshot_;lora_api_wire::Mac mac_{};std::vector<sensor::Sensor*> sources_;lora_api_wire::Bytes payload_;uint32_t boot_=0,seq_=0,next_snapshot_=0,next_part_=0;size_t part_=0,count_=0;bool sending_=false,fix_valid_=false,rmc_seen_=false;uint32_t last_rmc_=0;
+  sx126x::SX126x *radio_=nullptr;lora_api_wire::Key key_{};lora_api_wire::Snapshot snapshot_;lora_api_wire::Mac mac_{};std::vector<std::function<void(lora_api_wire::Field &)>> sources_;lora_api_wire::Bytes payload_;uint32_t boot_=0,seq_=0,next_snapshot_=0,next_part_=0;size_t part_=0,count_=0;bool sending_=false,fix_valid_=false,rmc_seen_=false;uint32_t last_rmc_=0;
 };
 }

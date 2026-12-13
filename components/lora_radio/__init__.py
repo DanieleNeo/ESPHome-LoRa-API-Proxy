@@ -2,7 +2,7 @@ import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
 from esphome.components import sx126x, number, button, text_sensor, select
-from esphome.components.lora_api_wire.policy import POLICY_SCHEMA, validate_policy, validate_hardware, channel_mask
+from esphome.components.lora_api_wire.policy import POLICY_SCHEMA, validate_policy, validate_hardware, channel_mask, allowed_channels
 DEPENDENCIES = ['esp32','sx126x','lora_api_gateway']
 AUTO_LOAD = ['number','button','text_sensor','select','lora_api_wire']
 ns = cg.esphome_ns.namespace('lora_radio_ctrl')
@@ -52,6 +52,9 @@ def final_validate(c):
         gateway=fv.get_declaring_config(c['gateway_id'])
         if str(gateway.get('radio_id'))!=str(c['radio_id']):
             raise cv.Invalid('Radio manager and gateway must use the same radio_id')
+        gp=gateway.get('radio_policy')
+        if gp and (p['profile']!=gp['profile'] or set(allowed_channels(p))!=set(allowed_channels(gp))):
+            raise cv.Invalid('Radio manager and gateway must share the same channel policy')
     return validate_hardware(c,p)
 FINAL_VALIDATE_SCHEMA=final_validate
 async def to_code(c):
@@ -61,7 +64,12 @@ async def to_code(c):
     policy=c.get('radio_policy') or validate_policy(POLICY_SCHEMA({'max_tx_power':c['max_tx_power']}))
     mask=channel_mask(policy)
     cg.add(var.set_channel_mask(mask))
-    channel=await select.new_select(c['channel'],var,options=[name for i,name in enumerate(CHANNELS) if mask & (1<<i)])
+    if policy['profile']=='LABORATORY':
+        frequencies=sorted(allowed_channels(policy))
+        for f in frequencies: cg.add(var.add_lab_channel(f))
+        options=[f'{f/1000:.3f} MHz'+(' (bootstrap)' if f==868300 else '') for f in frequencies]
+    else: options=[name for i,name in enumerate(CHANNELS) if mask & (1<<i)]
+    channel=await select.new_select(c['channel'],var,options=options)
     cg.add(var.set_channel_select(channel))
     members=await select.new_select(c['member_select'],var,options=['None']+[f'Slot {i}' for i in range(1,9)])
     cg.add(var.set_member_select(members))
@@ -76,6 +84,7 @@ async def to_code(c):
     for i,(key,_,_,lo,hi,step) in enumerate(NUMBERS):
         if key not in c:continue
         if key=='tx_power':hi=cap
+        if key=='frequency' and policy['profile']=='LABORATORY':lo,hi,step=863.075,869.925,0.025
         entity=await number.new_number(c[key],var,i,min_value=lo,max_value=hi,step=step)
         cg.add(var.set_control(i,entity))
     for i,(key,_) in enumerate(BUTTONS):

@@ -56,3 +56,8 @@ Discovery v3 adds kind 4 (Restart). It uses the existing discovery envelope and 
 ### 0.5.2-alpha1 receipt extension
 
 The optional authenticated 46-byte receipt includes airtime capability/state and measured debt, effective budget and estimated control wait. Operation 14 accepts 0/1 for the explicitly opted-in laboratory override. See [encoding and compatibility](airtime-and-survey-052-alpha1.md). Existing 29/33-byte receipts remain accepted by the updated gateway. Update gateway before nodes.
+
+
+## 0.6.0-alpha2 extension
+
+Alpha2 typed snapshots and extended PHY tokens preserve legacy numeric frames and canonical legacy PHY codes. See [typed entities and laboratory channel plan](typed-entities-060-alpha2.md) for the new encoding, local admission rules and rollout requirements.

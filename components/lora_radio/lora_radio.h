@@ -21,6 +21,7 @@ class NativeBackend final : public RadioBackend {
 class LoraRadio : public Component {
  public:
   void set_channel_mask(uint16_t m){channel_mask_=m;}
+  void add_lab_channel(uint32_t f){channel_mask_.add_lab(f);}
   void set_gateway(lora_api_gateway::LoraApiGateway *g){gateway_=g;}
   void set_channel_select(select::Select *s){channel_select_=s;}
   void set_migration_sensor(text_sensor::TextSensor *s){migration_sensor_=s;}
@@ -71,7 +72,7 @@ class LoraRadio : public Component {
   std::string last_migration_,last_active_,last_airtime_;
   text_sensor::TextSensor *airtime_sensor_=nullptr;
   uint32_t last_airtime_publish_=0;
-  uint16_t channel_mask_=0x3ff;
+  lora_api_wire::ChannelPlan channel_mask_=0x3ff;
   uint32_t candidate_channel_=868300, last_publish_=0;
   Profile active_,desired_;
   int cap_=10,initial_power_=10;

@@ -23,7 +23,13 @@ print('PASS: EU868 ERP/duty policy, explicit authorized/lab caps, hardware ceili
 
 assert channel_mask(p)==1023
 assert allowed_channels(dict(p,profile='LICENSED'))==(868300,)
-assert channel_mask(dict(p,profile='LABORATORY'))==16
+assert channel_mask(dict(p,profile='LABORATORY'))==1023
+from policy_rules import LAB_CHANNELS
+assert len(LAB_CHANNELS)==275 and LAB_CHANNELS[0]==863075 and LAB_CHANNELS[-1]==869925
+assert policy_error(dict(p,profile='LABORATORY',allowed_operating_channels=[863075,868300,869925])) is None
+assert policy_error(dict(p,profile='LICENSED',allowed_operating_channels=[863075,868300]))
+assert policy_error(dict(p,profile='LABORATORY',allowed_operating_channels=[863000,868300]))
+assert policy_error(dict(p,profile='LABORATORY',allowed_operating_channels=[868300,869926]))
 assert policy_error(dict(p,allowed_operating_channels=[868300,869525])) is None
 assert policy_error(dict(p,allowed_operating_channels=[869525]))
 assert policy_error(dict(p,allowed_operating_channels=[868300,868300]))

@@ -1,8 +1,8 @@
 """Pure policy rules for the qualified 868.3 MHz bootstrap profile."""
 import math
 
-# Qualified channel centres (runtime checks validate bandwidth). Non-EU profiles must explicitly opt in
-# to additional channels; an authorization may not cover the whole plan.
+# Legacy qualified centres. LICENSED requires explicit additional channels.
+# LABORATORY explicitly opts into its separate grid; an allowlist may narrow it.
 OPERATING_CHANNELS = (868100,868150,868200,868250,868300,868350,868400,868450,868500,869525)
 
 SCAN_MODULATIONS = ('SF7_BW125_CR45_P8','SF8_BW125_CR45_P8','SF9_BW125_CR45_P8','SF9_BW250_CR46_P12')
@@ -13,8 +13,10 @@ def scan_presets(p):
 def scan_mask(p):
     return sum(1 << i for i,v in enumerate(SCAN_MODULATIONS) if v in scan_presets(p))
 
+LAB_CHANNELS = tuple(range(863075,869926,25))
 def allowed_channels(p):
-    return tuple(p.get('allowed_operating_channels', OPERATING_CHANNELS if p['profile']=='EU868' else (868300,)))
+    default=LAB_CHANNELS if p['profile']=='LABORATORY' else OPERATING_CHANNELS if p['profile']=='EU868' else (868300,)
+    return tuple(p.get('allowed_operating_channels', default))
 
 def channel_mask(p):
     return sum(1 << i for i,f in enumerate(OPERATING_CHANNELS) if f in allowed_channels(p))
@@ -25,7 +27,7 @@ def policy_error(p):
     if SCAN_MODULATIONS[0] not in presets or len(set(presets))!=len(presets) or any(v not in SCAN_MODULATIONS for v in presets):
         return 'SCAN modulations must be unique qualified presets and include SF7_BW125_CR45_P8'
     channels=allowed_channels(p)
-    if 868300 not in channels or len(set(channels))!=len(channels) or any(f not in OPERATING_CHANNELS for f in channels):
+    if 868300 not in channels or len(set(channels))!=len(channels) or any(f not in (LAB_CHANNELS if p['profile']=='LABORATORY' else OPERATING_CHANNELS) for f in channels):
         return 'Operating channels must be unique qualified kHz values and include bootstrap 868300'
     if not math.isfinite(p['antenna_net_gain_dbd']) or not math.isfinite(p['duty_cycle_percent']):
         return 'RF policy values must be finite'

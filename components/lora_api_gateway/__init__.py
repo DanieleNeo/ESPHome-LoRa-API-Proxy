@@ -3,7 +3,7 @@ import esphome.codegen as cg
 import esphome.config_validation as cv
 import esphome.final_validate as fv
 from esphome.const import CONF_ID
-from esphome.components.lora_api_wire.policy import POLICY_SCHEMA, validate_policy, validate_hardware, duty_ms, channel_mask, scan_mask
+from esphome.components.lora_api_wire.policy import POLICY_SCHEMA, validate_policy, validate_hardware, duty_ms, channel_mask, scan_mask, allowed_channels
 from esphome.components import sx126x
 from esphome.components.esp32 import add_idf_sdkconfig_option
 from esphome.components.noise import validate_encryption_key, decode_encryption_key
@@ -48,6 +48,8 @@ async def to_code(c):
     var=cg.new_Pvariable(c[CONF_ID]);await cg.register_component(var,c)
     cg.add(var.set_scan_discovery(c['discovery_mode']=='SCAN'))
     cg.add(var.set_channel_mask(channel_mask(c['radio_policy'])))
+    if c['radio_policy']['profile']=='LABORATORY':
+        for f in allowed_channels(c['radio_policy']): cg.add(var.add_lab_channel(f))
     cg.add(var.set_scan_presets(scan_mask(c['radio_policy'])))
     cg.add(var.set_discovery(c['radio_discovery'],c['require_association'],c['network_id']))
     cg.add(var.set_restart_announcements(c['restart_announcements']))

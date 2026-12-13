@@ -24,6 +24,7 @@ class LoraApiGateway : public Component {
   void set_scan_discovery(bool scan){scan_discovery_=scan;}
   bool radio_associated() const {for(unsigned i=0;i<MAX_NODES;++i)if(radio_associated(i))return true;return false;}
   void set_channel_mask(uint16_t m){channel_mask_=m;}
+  void add_lab_channel(uint32_t f){channel_mask_.add_lab(f);}
   void set_scan_presets(uint8_t m){scan_presets_=m;}
   bool profile_allowed(const lora_api_wire::Phy &p)const{return p.valid(channel_mask_)&&(!scan_discovery_||lora_api_wire::scan_phy_allowed(p,channel_mask_,scan_presets_));}
   void set_radio(sx126x::SX126x *r){radio_=r;}
@@ -88,7 +89,7 @@ class LoraApiGateway : public Component {
   bool tune(const lora_api_wire::Phy &p);
   lora_api_wire::Phy active_phy_{}, previous_phy_{}, requested_phy_{}, preferred_phy_{};
   bool profile_transaction_=false;
-  uint16_t channel_mask_=lora_api_wire::ALL_CHANNELS;
+  lora_api_wire::ChannelPlan channel_mask_=lora_api_wire::ALL_CHANNELS;
   uint8_t scan_presets_=lora_api_wire::ALL_SCAN_PRESETS;
   uint32_t active_channel_=lora_api_wire::BOOTSTRAP_KHZ,requested_channel_=0,channel_deadline_=0;
   bool channel_trial_=false;

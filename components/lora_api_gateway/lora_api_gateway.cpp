@@ -193,19 +193,19 @@ void LoraApiGateway::receive_packet(const std::vector<uint8_t>&packet,float rssi
   modern=modern&&control_ready_;
   for(unsigned i=0;i<MAX_NODES;++i)if(i!=selected_&&!nodes_[i].name.empty()&&nodes_[i].name==snap.name){ESP_LOGW(TAG,"Duplicate node hostname rejected: %s",snap.name.c_str());return;}
   auto &n=nodes_[selected_];std::vector<Entity> proposed;std::set<uint32_t> keys;
-  for(const auto &f:snap.fields){Entity e;e.id=f.id;e.name=f.name;e.unit=f.unit;e.device_class=f.cls;e.key=entity_key(f.id);e.decimals=f.decimals;e.timeout_ms=n.timeout_ms;if(!e.key||!keys.insert(e.key).second)return;proposed.push_back(std::move(e));}
+  for(const auto &f:snap.fields){Entity e;e.id=f.id;e.name=f.name;e.unit=f.unit;e.device_class=f.cls;e.key=entity_key(f.id);e.decimals=f.decimals;e.kind=f.kind;e.timeout_ms=n.timeout_ms;if(!e.key||!keys.insert(e.key).second)return;proposed.push_back(std::move(e));}
   if(modern){for(const char *id:{"proxy_tx_power","proxy_tx_interval","proxy_request_snapshot","proxy_command_status","proxy_ping","proxy_command_rtt","proxy_airtime_used","proxy_airtime_limit","proxy_airtime_wait","proxy_airtime_override","proxy_lab_enable","proxy_lab_disable"})if(!keys.insert(entity_key(id)).second){ESP_LOGW(TAG,"Reserved control ID collision");return;}}
   append_link_diagnostics(proposed,keys,modern);
   if(!ensure_listener(selected_)||!peer().replay.commit(h)){ESP_LOGE(TAG,"Cannot commit snapshot replay watermark; state rejected");return;}
   // Reconnect only when the advertised entity schema changes; keep entity IDs stable.
   bool schema=n.bidirectional!=modern||n.name!=snap.name||n.friendly!=snap.friendly||n.sensors.size()!=proposed.size();
-  if(!schema)for(size_t i=0;i<proposed.size();i++){auto &a=n.sensors[i];auto &b=proposed[i];if(a.id!=b.id||a.name!=b.name||a.unit!=b.unit||a.device_class!=b.device_class||a.decimals!=b.decimals||a.diagnostic!=b.diagnostic){schema=true;break;}}
+  if(!schema)for(size_t i=0;i<proposed.size();i++){auto &a=n.sensors[i];auto &b=proposed[i];if(a.id!=b.id||a.name!=b.name||a.unit!=b.unit||a.device_class!=b.device_class||a.decimals!=b.decimals||a.diagnostic!=b.diagnostic||a.kind!=b.kind){schema=true;break;}}
   if(schema){close_node(selected_);n.bidirectional=modern;n.sensors=std::move(proposed);n.name=snap.name;n.friendly=snap.friendly;
     char compact[13],pretty[18];const auto &b=h.mac;
     std::snprintf(compact,sizeof(compact),"%02x%02x%02x%02x%02x%02x",b[0],b[1],b[2],b[3],b[4],b[5]);
     std::snprintf(pretty,sizeof(pretty),"%02X:%02X:%02X:%02X:%02X:%02X",b[0],b[1],b[2],b[3],b[4],b[5]);n.mac=pretty;n.compact_mac=compact;
     ESP_LOGI(TAG,"Discovered %s MAC=%s %u entities, slot %u TCP %u",n.name.c_str(),n.mac.c_str(),unsigned(n.sensors.size()),selected_,unsigned(n.port));}
-  for(size_t i=0;i<snap.fields.size();i++)n.receive(i,snap.fields[i].value,now);
+  for(size_t i=0;i<snap.fields.size();i++){const auto &f=snap.fields[i];if(f.kind==EntityKind::Text){n.sensors[i].receive_text(f.text,f.text_valid,now);n.last_rx=now;n.received=true;n.online=true;}else n.receive(i,f.value,now);}
   n.receive(snap.fields.size(),rssi,now);n.receive(snap.fields.size()+1,snr,now);
   if(modern){
     if(peer().snapshot_header.boot!=h.boot){clear_commands();peer().receipt_state_seq=0;n.command_rtt.received=false;n.command_rtt.dirty=true;if(n.immediate)close_node(selected_);n.immediate=false;n.max_power=10;n.hardware_max=10;n.radio_profile=0;n.airtime=false;n.lab_override_allowed=false;for(auto *e:{&n.airtime_used,&n.airtime_limit,&n.airtime_wait,&n.airtime_override})e->received=false;n.power.received=false;n.interval.received=false;n.power.dirty=true;n.interval.dirty=true;peer().queued=Operation::None;n.status("Idle (new node session)");}
@@ -324,7 +324,7 @@ bool LoraApiGateway::save_channel_preference(uint32_t khz){
  if(e==ESP_OK){preferred_channel_=khz;preferred_phy_=active_phy_;}
  return e==ESP_OK;
 }
-bool LoraApiGateway::tune(const lora_api_wire::Phy &p){if(!lora_api_wire::tune_phy(radio_,p))return false;budget_.phy=p;return true;}
+bool LoraApiGateway::tune(const lora_api_wire::Phy &p){if(!p.valid(channel_mask_)||!lora_api_wire::tune_phy(radio_,p))return false;budget_.phy=p;return true;}
 bool LoraApiGateway::survey_acquire(){
 #if LAP_NATIVE_ASYNC
  return false; // Shared SPI access is qualified only against the legacy driver.
@@ -365,8 +365,8 @@ bool LoraApiGateway::request_profile(const lora_api_wire::Phy &p){
   members|=uint16_t(1u<<i);
  }
  if(!members){migration_status_="Associated node required";return false;}
- if(group_id_==32767u){migration_status_="Transaction ID exhausted; restart gateway";return false;}
- previous_channel_=active_channel_;requested_channel_=khz;previous_phy_=active_phy_;requested_phy_=p;profile_transaction_=!p.fixed_modulation()||!active_phy_.fixed_modulation();
+ if(group_id_>=32767u||((phy_code(p)&EXT_PHY)&&group_id_>=4095u)){migration_status_="Transaction ID exhausted; restart gateway";return false;}
+ previous_channel_=active_channel_;requested_channel_=khz;previous_phy_=active_phy_;requested_phy_=p;profile_transaction_=!p.fixed_modulation()||!active_phy_.fixed_modulation()||!p.valid()||!active_phy_.valid();
  group_members_=members;++group_id_;group_token_=profile_transaction_?profile_token(group_id_,p):channel_token(group_id_,khz);group_durable_=false;
  group_phase(MigrationPhase::Prepare,millis());return true;
 }
@@ -613,7 +613,7 @@ void LoraApiGateway::pump_command(uint32_t now){
   ++peer().command_attempts;n.status("Awaiting immediate confirmation");
   ++tx_started_;tx_kind_=TxKind::Command;tx_peer_=selected_;tx_seq_=peer().command_header.seq;finish_tx();
 }
-void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.5.2-alpha3: virtual TCP %u, dynamic registry (up to 8 nodes), mDNS %s; duty budget %u ms/h",base_port_,mdns_discovery_?"enabled":"disabled",unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime and snapshot watermark",lora_api_wire::RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s; strict association %s",discovery_enabled_?"enabled":"disabled",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str(),(require_association_||scan_discovery_)?"yes":"no");}
+void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.6.0-alpha2: virtual TCP %u, dynamic registry (up to 8 nodes), mDNS %s; duty budget %u ms/h",base_port_,mdns_discovery_?"enabled":"disabled",unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime and snapshot watermark",lora_api_wire::RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s; strict association %s",discovery_enabled_?"enabled":"disabled",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str(),(require_association_||scan_discovery_)?"yes":"no");}
 void LoraApiGateway::close_node(unsigned node){for(auto &c:clients_)if(c->index==node)c->dead=true;}
 // Cooperative ESPHome loop: LAN clients, then radio scheduling and dirty-state fan-out.
 // Native async is used when available; the legacy driver still blocks during airtime.

@@ -1,3 +1,11 @@
+# 0.6.0-alpha2 — Typed sensors and laboratory frequency plan
+
+- Automatic binary and text sensor discovery, native virtual API types, shared stable IDs, missing-state semantics and bounded UTF-8 text. Optional `exclude_entities` filters all supported types. Legacy numeric-only snapshots remain byte-compatible.
+- Typed full/compact state codecs, schema comparison, dirty tracking and native API messages. Keep 16 total entities and the 640-byte descriptor limit; reserve worst-case text size and reject an oversized catalog before TX.
+- Explicit LABORATORY profile defaults to 275 centres on a 25 kHz grid. Nominal bandwidth checks admit 269 centres at BW250. Custom allowlists remain restrictive; EU868 and LICENSED plans unchanged. Extended authenticated PHY/transaction coding and NVS recovery preserve legacy codes.
+- Rebuild gateway first, then every node before an extended migration; no card, secrets or mandatory YAML change. Preserve NVS, existing power limits and airtime accounting. RF laboratory operation requires appropriate authorization or a conducted/shielded setup.
+- Host codec and transport simulation checks pass on both backend models; target compilation and physical RF qualification remain open. See `docs/typed-entities-060-alpha2.md`.
+
 # 0.6.0-alpha1 — Automatic numeric entity discovery
 
 - Enumerate the native numeric sensor registry at late setup; reuse native metadata and stable object IDs. Automatic mode when the explicit sensors list is omitted. Manual mapping remains supported.

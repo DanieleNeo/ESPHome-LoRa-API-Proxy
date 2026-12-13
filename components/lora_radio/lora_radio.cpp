@@ -35,11 +35,11 @@ void LoraRadio::setup(){
   if(member_action_sensor_)member_action_sensor_->publish_state("Idle - No membership action");
   publish_controls();
 }
-void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.5.2-alpha3: %s; %s",active_profile().c_str(),status().c_str());}
+void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.6.0-alpha2: %s; %s",active_profile().c_str(),status().c_str());}
 void LoraRadio::stage(Profile p){if(!ready_)return;if(!p.valid(cap_)){error_="Invalid bootstrap profile or TX limit; change rejected";return;}desired_=p;saved_=false;error_.clear();}
 void LoraRadio::stage_frequency(float x){
  // The optional legacy Number stages the same candidate as the Select.
- if(!gateway_||gateway_->migrating()||!std::isfinite(x)||x<868.09f||x>868.51f)return;
+ if(!gateway_||gateway_->migrating()||!std::isfinite(x)||x<863.0f||x>870.0f)return;
  auto khz=uint32_t(std::lround(x*1000));
  if(lora_api_wire::channel_allowed(khz,channel_mask_)){candidate_channel_=khz;error_.clear();}
 }
@@ -80,7 +80,7 @@ std::string LoraRadio::status() const {
 void LoraRadio::publish_controls(){
   const float values[]={candidate_channel_/1000.0f,desired_bandwidth(),desired_sf(),desired_cr(),desired_preamble(),desired_power()};
   for(unsigned i=0;i<controls_.size();i++)if(controls_[i])controls_[i]->publish_state(values[i]);
-  if(channel_select_){size_t option=0;for(auto f:lora_api_wire::OPERATING_CHANNELS){if(!lora_api_wire::channel_allowed(f,channel_mask_))continue;if(f==candidate_channel_){channel_select_->publish_state(option);break;}++option;}}
+  if(channel_select_){size_t option=0;for(auto f:lora_api_wire::plan_channels(channel_mask_)){if(!lora_api_wire::channel_allowed(f,channel_mask_))continue;if(f==candidate_channel_){channel_select_->publish_state(option);break;}++option;}}
   if(status_sensor_)status_sensor_->publish_state(status());
   if(active_sensor_)active_sensor_->publish_state(active_profile());
 }
@@ -100,7 +100,7 @@ void LoraRadio::choose_channel(size_t index){
   settle_proposal();
   // Changing the Select is purely local: no TX, retune or NVS write.
   if(!gateway_ || gateway_->migrating()){publish_controls();return;}
-  for(auto f:lora_api_wire::OPERATING_CHANNELS){
+  for(auto f:lora_api_wire::plan_channels(channel_mask_)){
     if(!lora_api_wire::channel_allowed(f,channel_mask_))continue;
     if(index--!=0)continue;
     candidate_channel_=f;error_.clear();publish_controls();return;

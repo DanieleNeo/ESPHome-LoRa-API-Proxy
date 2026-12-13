@@ -31,6 +31,7 @@ int main(){
  for(auto f:OPERATING_CHANNELS)for(unsigned bw:{125u,250u})for(unsigned sf=7;sf<=9;++sf)for(unsigned cr=5;cr<=8;++cr)for(unsigned pre=8;pre<=32;++pre){
   Phy candidate{f,uint16_t(bw),uint8_t(sf),uint8_t(cr),uint8_t(pre)};
   if(candidate.valid()){assert(decode_phy(phy_code(candidate),restored)&&restored==candidate&&phy_airtime_ms(194,candidate)<4000);}
+  else if(candidate.wire_valid())assert(decode_phy(phy_code(candidate),restored)&&restored==candidate&&(phy_code(candidate)&EXT_PHY));
   else assert(phy_code(candidate)==0);
  }
  AirtimeBudget slow_budget;slow_budget.phy=slow;assert(slow_budget.reserve(0,194)&&slow_budget.used==phy_airtime_ms(194,slow));

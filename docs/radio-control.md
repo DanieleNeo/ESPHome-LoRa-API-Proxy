@@ -43,3 +43,8 @@ The component generates six Number entities, two Buttons and two TextSensors at 
 7. Check tracker offline after 420 seconds without a valid snapshot; API availability and online count follow the existing timeout.
 
 Tests run on a host compiler cover bounds, storage encoding/decoding, local-only application and failure with a fake backend, virtual diagnostic keys and expiry, existing API/codec/mDNS logic. The embedded NVS adapter, ESPHome code generation and SX126x reconfiguration are not target-qualified by host tests.
+
+
+## 0.6.0-alpha2 extension
+
+In 0.6.0-alpha2 an explicit LABORATORY policy defaults to the bandwidth-guarded 25 kHz grid across 863–870 MHz; EU868 and LICENSED retain the previous channel plans. Use the existing staged Apply for unanimous migration. See [laboratory channel plan](typed-entities-060-alpha2.md) before deployment.

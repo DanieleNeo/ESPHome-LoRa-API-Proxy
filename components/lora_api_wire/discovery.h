@@ -12,7 +12,9 @@ struct BootstrapProfile {
  void set_phy(const Phy &p){frequency=p.khz*1000u;bandwidth=p.bw*1000u;sf=p.sf;cr=p.cr;preamble=p.preamble;}
  bool supported(bool scan=false) const {
   if(frequency%1000u||bandwidth%1000u||bandwidth>250000u)return false;
-  return scan?scan_phy_allowed(phy(),ALL_CHANNELS,ALL_SCAN_PRESETS):phy()==Phy{};
+  if(!scan)return phy()==Phy{};
+  ChannelPlan plan(ALL_CHANNELS);if(lab_center(phy().khz))plan.add_lab(phy().khz);
+  return scan_phy_allowed(phy(),plan,ALL_SCAN_PRESETS);
  }
 };
 enum class JoinKind:uint8_t { Request=1, Offer=2, Confirm=3, Restart=4 };
@@ -30,7 +32,7 @@ inline bool valid_network(const std::string &n){return valid_id(n,true);}
 inline Bytes encode_join(const JoinMessage &m){
  Bytes b{uint8_t(m.kind)};if(!valid_network(m.network)||!putstr(b,m.network,31))return {};
  b.insert(b.end(),m.target.begin(),m.target.end());put32(b,m.epoch);put32(b,m.sequence);
- put32(b,m.profile.frequency);put32(b,m.profile.bandwidth);b.push_back(m.profile.sf);b.push_back(m.profile.cr);b.push_back(m.profile.preamble);if(m.scan)b.push_back(1);else if(m.operating_khz){if(!m.operating_phy.fixed_modulation()){b.push_back(3);put32(b,phy_code(m.operating_phy));}else{b.push_back(2);put32(b,m.operating_khz);}}return b;
+ put32(b,m.profile.frequency);put32(b,m.profile.bandwidth);b.push_back(m.profile.sf);b.push_back(m.profile.cr);b.push_back(m.profile.preamble);if(m.scan)b.push_back(1);else if(m.operating_khz){if(!m.operating_phy.fixed_modulation()||!m.operating_phy.valid()){b.push_back(3);put32(b,phy_code(m.operating_phy));}else{b.push_back(2);put32(b,m.operating_khz);}}return b;
 }
 inline bool decode_join(const Bytes &b,JoinMessage &m){
  if(b.empty()||b[0]<1||b[0]>4)return false;
