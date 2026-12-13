@@ -479,17 +479,28 @@ static void test_site_survey(const Key &key){
  survey.setup();survey.start_site();survey.loop();assert(gw.survey_owned()&&survey.listening());
  const auto tx=gw.radio_tx_count();const auto nvs=nvs_values;assert(!survey.forbidden());
  for(unsigned i=0;i<6000&&survey.active();++i){
-  clock_ms+=10;gw.loop();if(survey.listening()&&i%100==0)radio.site_irq=survey.index()==2?0x0042:0x0016;survey.loop();
+  clock_ms+=10;gw.loop();if(survey.listening()&&i%100==0){radio.site_irq=survey.index()==2?0x0042:0x0016;
+   if(survey.index()==0){radio.site_payload.assign(40,0);radio.site_payload[0]=0x4c;radio.site_payload[1]=4;radio.site_payload[8]=radio.site_payload[12]=radio.site_payload[17]=1;}
+   else if(survey.index()==4){radio.site_payload={0x15,0,1,2,3};}
+   else{radio.site_payload.assign(20,0);radio.site_payload[0]=radio.site_payload[4]=radio.site_payload[8]=1;radio.site_payload[12]=0x63;}
+  }survey.loop();
   if(survey.active())assert(gw.survey_owned()&&gw.radio_tx_count()==tx);
  }
  assert(!survey.active()&&!gw.survey_owned()&&radio.packet_type==1&&radio.site_sync==0x1424&&nvs_values==nvs);
  assert(summary.published.find("complete; operational restored")==0);
- for(unsigned i=0;i<results.size();++i){auto &r=survey.stats()[i];assert(r.observed_ms>=10000&&r.observed_ms<10100);assert(i==2?(r.errors>0&&r.rx_ok==0):(r.rx_ok>0&&r.has_peak));assert(results[i].published.size()<255);}
- for(const auto &f:radio.spi_frames){assert(f[0]!=0x83&&f[0]!=0xd1&&f[0]!=0xd2&&f[0]!=0x1e);if(f[0]==0x0d)assert(f.size()==5&&f[1]==7&&f[2]==0x40);if(f[0]==0x08)assert(f.size()==9&&std::all_of(f.begin()+3,f.end(),[](uint8_t x){return x==0;}));}
+ for(unsigned i=0;i<results.size();++i){auto &r=survey.stats()[i];assert(r.observed_ms>=10000&&r.observed_ms<10100);assert(i==2?(r.errors>0&&r.rx_ok==0):(r.rx_ok>0&&r.has_peak));assert(results[i].published.size()<255);assert(r.matched==r.rx_ok&&r.other==0&&r.unread==0);}
+ for(const auto &f:radio.spi_frames){assert(f[0]!=0x83&&f[0]!=0xd1&&f[0]!=0xd2);if(f[0]==0x1e)assert(f.size()<=21);if(f[0]==0x0d)assert(f.size()==5&&f[1]==7&&f[2]==0x40);if(f[0]==0x08)assert(f.size()==9&&std::all_of(f.begin()+3,f.end(),[](uint8_t x){return x==0;}));}
  survey.start_site();survey.loop();assert(gw.survey_owned());survey.stop();assert(!gw.survey_owned()&&summary.published.find("stopped;")==0);
+ survey.set_site_profile(4,"Custom MeshCore",869600,62500,3,8,4,16,0x1424,3);
+ survey.start_site();survey.loop();assert(gw.survey_owned());survey.stop();assert(results[4].published.find("Custom MeshCore |")==0);
+ survey.start_site();survey.loop();radio.site_payload.assign(40,0);radio.site_irq=0x0016;radio.bad_site_buffer=true;clock_ms+=20;survey.loop();assert(!gw.survey_owned()&&survey.stats()[0].unread==1);radio.bad_site_buffer=false;
+ survey.start_site();survey.loop();radio.site_payload.assign(40,0);radio.site_irq=0x0016;clock_ms+=20;survey.loop();assert(survey.stats()[0].rx_ok==1&&survey.stats()[0].other==1&&survey.stats()[0].matched==0);survey.stop();
+ survey.set_site_profile(1,"Custom generic",869500,250000,5,9,1,16,0x1424,0);
+ survey.start_site();survey.loop();for(unsigned i=0;i<600&&survey.index()==0;++i){clock_ms+=10;gw.loop();survey.loop();}survey.loop();assert(survey.index()==1&&survey.listening());
+ const auto frame_count=radio.spi_frames.size();radio.site_payload.assign(20,0);radio.site_irq=0x0016;clock_ms+=20;survey.loop();assert(survey.stats()[1].other==1&&survey.stats()[1].matched==0);for(size_t i=frame_count;i<radio.spi_frames.size();++i)assert(radio.spi_frames[i][0]!=0x13&&radio.spi_frames[i][0]!=0x1e);survey.stop();
  survey.start_site();survey.loop();radio.bad_site_irq=true;clock_ms+=20;survey.loop();assert(!gw.survey_owned()&&summary.published.find("IRQ read error;")==0);radio.bad_site_irq=false;
  dio_gpio=true;survey.start_site();for(int i=0;i<8100;++i){clock_ms+=10;gw.loop();survey.loop();}dio_gpio=false;assert(!survey.active()&&!gw.survey_owned()&&summary.published.find("timeout - partial;")==0);
- std::cout<<"PASS: site survey five candidate PHYs / two visits, passive IRQ metadata, error distinction, dwell, zero TX, sync/profile restore, stop/error/timeout, no payload reads\n";
+ std::cout<<"PASS: site survey five candidate PHYs / two visits, passive IRQ metadata, error distinction, dwell, zero TX, sync/profile restore, stop/error/timeout, bounded header reads and candidate matches\n";
 #else
  (void)key;
 #endif

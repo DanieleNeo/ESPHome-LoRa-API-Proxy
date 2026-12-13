@@ -1,0 +1,38 @@
+# Merge this optional block into your EXISTING lora_gateway_survey configuration.
+# Exactly four external slots; slot 1 is the live Proxy PHY automatically.
+# This example retains the alpha1 default candidates. Change a slot as needed.
+lora_gateway_survey:
+  site_dwell_seconds: 15
+  site_profiles:
+    - name: Meshtastic Long Fast candidate
+      family: Meshtastic
+      frequency_khz: 869525
+      bandwidth_khz: '250'
+      spreading_factor: 11
+      coding_rate: 5
+      preamble: 16
+      sync_word: 0x24B4
+    - name: Meshtastic Medium Slow candidate
+      family: Meshtastic
+      frequency_khz: 869525
+      bandwidth_khz: '250'
+      spreading_factor: 10
+      coding_rate: 5
+      preamble: 16
+      sync_word: 0x24B4
+    - name: Meshtastic Medium Fast candidate
+      family: Meshtastic
+      frequency_khz: 869525
+      bandwidth_khz: '250'
+      spreading_factor: 9
+      coding_rate: 5
+      preamble: 16
+      sync_word: 0x24B4
+    - name: MeshCore Narrow candidate
+      family: MeshCore
+      frequency_khz: 869618
+      bandwidth_khz: '62_5'
+      spreading_factor: 8
+      coding_rate: 8
+      preamble: 16
+      sync_word: 0x1424

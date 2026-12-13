@@ -1,4 +1,5 @@
 #include "lora_gateway_survey.h"
+#include "site_classifier.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include <esp_random.h>
@@ -139,7 +140,7 @@ void GatewaySurvey::loop(){
  if(is_failed())return;
  const auto now=millis();
  if(restore_pending_){if(int32_t(now-due_)>=0&&release()){
-  if(site_restore_pending_&&site_summary_)site_summary_->publish_state(site_end_reason_+"; operational restored after retry; candidate PHYs only");
+  if(site_restore_pending_&&site_summary_)site_summary_->publish_state(site_end_reason_+"; operational restored after retry; candidate header evidence only");
   site_restore_pending_=false;publish("Gateway mode - restored after error");}return;}
  if(!running_)return;
  if(bench_active_){bench_loop();return;}
@@ -165,7 +166,7 @@ void GatewaySurvey::loop(){
   if(!monitor_step()){if(running_)fail("Survey retune failed");return;}
  }while(running_&&esp_timer_get_time()-slice<rf_bench::SLICE_US);
 }
-void GatewaySurvey::dump_config(){ESP_LOGCONFIG(TAG,"Shared gateway survey 0.5.3-alpha1: %u-%u kHz; GFSK RX only",unsigned(first_),unsigned(last_));}
+void GatewaySurvey::dump_config(){ESP_LOGCONFIG(TAG,"Shared gateway survey 0.5.3-alpha2: %u-%u kHz; GFSK RX only",unsigned(first_),unsigned(last_));}
 }
 
 namespace esphome::lora_gateway_survey {
@@ -290,8 +291,8 @@ void GatewaySurvey::bench_loop(){
 }
 
 namespace esphome::lora_gateway_survey {
-// Site survey deliberately never reads the payload buffer. IRQ and packet RSSI
-// are physical-layer evidence only; no protocol identity or node identifiers.
+// Site survey reads only a bounded clear header from successful RX events.
+// No decrypted payload, device identity, raw frame or keys are published.
 void GatewaySurvey::start_site(){
  if(is_failed()||running_||restore_pending_)return;
  site_active_=true;site_listening_=false;site_index_=site_round_=0;site_stats_={};site_profiles_={};
@@ -304,10 +305,47 @@ bool GatewaySurvey::site_read(uint8_t opcode,uint8_t *data,unsigned len){
 #if LAP_NATIVE_ASYNC
  (void)opcode;(void)data;(void)len;return false;
 #else
- if(!site_active_||!gateway_->survey_owned()||!((opcode==0x12&&len==2)||(opcode==0x14&&len==3))||!ready())return false;
+ if(!site_active_||!gateway_->survey_owned()||!(((opcode==0x12||opcode==0x13)&&len==2)||(opcode==0x14&&len==3))||!ready())return false;
  auto *r=gateway_->survey_radio();r->enable();r->transfer_byte(opcode);const auto status=r->transfer_byte(0);for(unsigned i=0;i<len;++i)data[i]=r->transfer_byte(0);r->disable();
  const auto mode=status&0x70,cmd=(status>>1)&7;return mode==0x50&&cmd!=3&&cmd!=4&&cmd!=5;
 #endif
+}
+bool GatewaySurvey::site_buffer(uint8_t offset,uint8_t *data,unsigned len){
+#if LAP_NATIVE_ASYNC
+ (void)offset;(void)data;(void)len;return false;
+#else
+ // ReadBuffer is permitted only while a passive Site Survey owns the radio.
+ if(!site_active_||!gateway_->survey_owned()||!len||len>18||!ready())return false;
+ if(unsigned(offset)+len>256u){const unsigned first=256u-offset;return site_buffer(offset,data,first)&&site_buffer(0,data+first,len-first);}
+ auto *r=gateway_->survey_radio();r->enable();r->transfer_byte(0x1e);r->transfer_byte(offset);const auto status=r->transfer_byte(0);
+ for(unsigned i=0;i<len;++i)data[i]=r->transfer_byte(0);
+ r->disable();const auto cmd=(status>>1)&7;return (status&0x70)==0x50&&cmd!=3&&cmd!=4&&cmd!=5;
+#endif
+}
+bool GatewaySurvey::site_classify(site_survey::Result &result){
+ using namespace site_survey;
+ const auto family=site_profiles_[site_index_].family;
+ if(family==Family::Generic){++result.other;return true;}
+ uint8_t meta[2]={},after[2]={},header[18]={};bool match=false;
+ if(!site_read(0x13,meta,2)){++result.unread;return false;}
+ const unsigned len=meta[0];const uint8_t offset=meta[1];
+ if(family==Family::Proxy&&len>=18){
+  if(!site_buffer(offset,header,18)){++result.unread;return false;}
+  match=proxy_header(header,18,len);
+ }else if(family==Family::Meshtastic&&len>=16){
+  if(!site_buffer(offset,header,16)){++result.unread;return false;}
+  match=meshtastic_header(header,16,len);
+ }else if(family==Family::MeshCore&&len>=2){
+  if(!site_buffer(offset,header,1)){++result.unread;return false;}
+  const unsigned path=meshcore_path_offset(header[0]);
+  if(len>path){if(!site_buffer(uint8_t(offset+path),header+1,1)){++result.unread;return false;}match=meshcore_header(header[0],header[1],len);}
+ }
+ // Detect a changed RX buffer descriptor. Identical descriptors do not prove
+ // that no new packet arrived, so the resulting evidence remains heuristic.
+ if(!site_read(0x13,after,2)){++result.unread;return false;}
+ if(meta[0]!=after[0]||meta[1]!=after[1]){++result.unread;return true;}
+ if(match)++result.matched;else ++result.other;
+ return true;
 }
 bool GatewaySurvey::site_sync(uint16_t &sync){
 #if LAP_NATIVE_ASYNC
@@ -334,17 +372,17 @@ bool GatewaySurvey::site_poll(){
  if(flags==0xffff||(flags&0x0001))return false;
  if(!flags)return true;
  auto &r=site_stats_[site_index_];r.record(flags);
- if((flags&site_survey::RX_DONE)&&!(flags&(site_survey::HEADER_ERR|site_survey::CRC_ERR))){if(!site_read(0x14,bytes,3))return false;r.packet(bytes[0]);}
+ if((flags&site_survey::RX_DONE)&&!(flags&(site_survey::HEADER_ERR|site_survey::CRC_ERR))){if(!site_read(0x14,bytes,3)){++r.unread;return false;}r.packet(bytes[0]);if(!site_classify(r)){ESP_LOGW(TAG,"SITE_SURVEY_HEADER_READ_ERROR slot=%u",site_index_+1);return false;}}
  return write({0x02,uint8_t(flags>>8),uint8_t(flags)});
 }
 void GatewaySurvey::site_publish(){
- for(unsigned i=0;i<site_results_.size();++i)if(site_results_[i]&&site_profiles_[i].name)site_results_[i]->publish_state(site_survey::report(site_profiles_[i],site_stats_[i]));
+ for(unsigned i=0;i<site_results_.size();++i)if(site_results_[i]&&site_profiles_[i].name)site_results_[i]->publish_state(site_survey::report(site_profiles_[i],site_stats_[i],i));
 }
 void GatewaySurvey::site_end(const char *reason){
  if(site_listening_)site_stats_[site_index_].observed_ms+=uint32_t(millis()-site_visit_start_);
  site_listening_=false;running_=false;site_active_=false;
  const bool restored=release();site_publish();site_restore_pending_=!restored;site_end_reason_=reason;
- const std::string summary=std::string(reason)+(restored?"; operational restored":"; restore pending")+"; candidate PHYs only";
+ const std::string summary=std::string(reason)+(restored?"; operational restored":"; restore pending")+"; candidate header evidence only";
  if(site_summary_)site_summary_->publish_state(summary);
  if(restored)publish("Gateway mode - site survey ended");
  ESP_LOGI(TAG,"SITE_SURVEY_END %s",summary.c_str());
@@ -359,11 +397,13 @@ void GatewaySurvey::site_loop(){
   const auto p=gateway_->active_phy();uint16_t sync=0;
   if(!site_sync(sync)){site_end("sync read error");return;}
   site_profiles_=site_survey::profiles(p.khz,p.bw,p.sf,p.cr,p.preamble,sync);
+  for(unsigned i=1;i<site_profiles_.size();++i)if(site_custom_[i].name)site_profiles_[i]=site_custom_[i];
+  site_publish();
  }
  if(!site_listening_){
   if(!site_tune()){site_end("setup error");return;}
   site_visit_start_=site_poll_due_=millis();site_listening_=true;
-  const auto state=std::string("Monitor - site survey ")+std::to_string(site_round_+1)+"/"+std::to_string(site_survey::ROUNDS)+"; "+site_profiles_[site_index_].name;
+  const auto state=std::string("Monitor - site survey ")+std::to_string(site_round_+1)+"/"+std::to_string(site_survey::ROUNDS)+"; "+site_profiles_[site_index_].name+"; slot "+std::to_string(site_index_+1);
   if(status_)status_->publish_state(state);
   if(site_summary_)site_summary_->publish_state(state);
   ESP_LOGI(TAG,"SITE_SURVEY_VISIT round=%u profile=%s",site_round_+1,site_profiles_[site_index_].name);
@@ -372,7 +412,7 @@ void GatewaySurvey::site_loop(){
  if(int32_t(now-site_poll_due_)>=0){if(!site_poll()){site_end("IRQ read error");return;}site_poll_due_=now+20;}
  if(uint32_t(now-site_visit_start_)>=site_dwell_ms_){
   site_stats_[site_index_].observed_ms+=uint32_t(now-site_visit_start_);site_listening_=false;
-  if(site_results_[site_index_])site_results_[site_index_]->publish_state(site_survey::report(site_profiles_[site_index_],site_stats_[site_index_]));
+  if(site_results_[site_index_])site_results_[site_index_]->publish_state(site_survey::report(site_profiles_[site_index_],site_stats_[site_index_],site_index_));
   if(++site_index_==site_survey::COUNT){site_index_=0;if(++site_round_==site_survey::ROUNDS){site_end("complete");return;}}
  }
 }

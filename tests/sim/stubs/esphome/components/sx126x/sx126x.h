@@ -27,9 +27,12 @@ class SX126x: public Component {public:
  uint8_t packet_type=1, survey_raw=200;
  bool scanning=false,bad_survey_sample=false,bad_restore_sample=false,bad_site_irq=false;
  uint16_t site_irq=0,site_sync=0x1424;uint8_t site_packet_rssi=170;
+ std::vector<uint8_t> site_payload;uint8_t site_offset=250;bool bad_site_buffer=false;
  void enable(){spi_frame.clear();}
  uint8_t transfer_byte(uint8_t v){spi_frame.push_back(v);if(spi_frame.front()==0x1d){if(spi_frame.size()==4)return 0x34;if(spi_frame.size()==5)return uint8_t(site_sync>>8);if(spi_frame.size()==6)return uint8_t(site_sync);}
  if(spi_frame.front()==0x12){if(spi_frame.size()==2)return bad_site_irq?0xff:0x54;if(spi_frame.size()==3)return uint8_t(site_irq>>8);if(spi_frame.size()==4)return uint8_t(site_irq);}
+ if(spi_frame.front()==0x13){if(spi_frame.size()==2)return 0x54;if(spi_frame.size()==3)return uint8_t(site_payload.size());if(spi_frame.size()==4)return site_offset;}
+ if(spi_frame.front()==0x1e){if(spi_frame.size()==3)return bad_site_buffer?0xff:0x54;if(spi_frame.size()>3){const auto i=uint8_t(spi_frame[1]-site_offset+spi_frame.size()-4);return i<site_payload.size()?site_payload[i]:0;}}
  if(spi_frame.front()==0x14){if(spi_frame.size()==2)return 0x54;if(spi_frame.size()==3)return site_packet_rssi;}
  if(spi_frame.front()==0x11){if(spi_frame.size()==2)return 0x24;if(spi_frame.size()==3)return packet_type;}if(spi_frame.front()==0x15){if(spi_frame.size()==2)return (scanning?bad_survey_sample:bad_restore_sample)?0xff:0x54;if(spi_frame.size()==3)return survey_raw;}return 0;}
  void disable(){if(spi_frame[0]==0x0d&&spi_frame.size()==5)site_sync=uint16_t(uint16_t(spi_frame[3])<<8|spi_frame[4]);if(spi_frame[0]==0x02)site_irq&=~uint16_t(uint16_t(spi_frame[1])<<8|spi_frame[2]);if(spi_frame[0]==0x8b)scanning=true;if(spi_frame[0]==0x8a)packet_type=spi_frame[1];spi_frames.push_back(spi_frame);}

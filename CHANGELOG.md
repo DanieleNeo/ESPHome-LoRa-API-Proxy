@@ -1,3 +1,21 @@
+# 0.5.3-alpha2 — Passive structural protocol evidence
+
+- Read bounded candidate headers on successful Site Survey RX; validate documented structural fields for Proxy, Meshtastic and MeshCore. Report match/other/unread; no authentication claims, message decoding or raw header/identity exports.
+- Optional YAML replacement of four external profiles; live Proxy remains fixed slot 1. Stable five result entities and ten-visit progress. Generic family does not read frame bytes.
+- Slot-indexed reports and card header evidence, backward-compatible alpha1 display, UI2 animation retained. Canonical filename `frontend/lora-spectrum-card.js`; delete old `frontend/lora-survey-card.js`.
+- Gateway-only rebuild, no mandatory YAML, no changes to tracker/wire/NVS. Host/simulated-browser tests passed; target compilation and real header reception remain to qualify.
+
+# 0.5.3-alpha1-ui2 — Site Survey frontend redesign
+
+- Compact responsive profile table with MHz, PHY parameters, RX counts, absolute peak RSSI bars, observation time and explicit preamble/header/error indicators. Distinguish no activity, no measurement and unavailable reports. Results remain candidate PHY evidence only.
+- Animated radar, active row highlight, ten completed-visit segments based on the actual pass/profile state, local Stop button, and summary counters based on published results. No interpolated time or assumed dwell duration. Sort by RX, RSSI or frequency after the scan; stable scan order during acquisition. Respect reduced motion.
+- Preserve existing UI1 button interlocks and spectrum behavior. No firmware, wire, YAML or NVS changes. Node parser and Chromium simulated state-feed regression.
+
+# 0.5.3-alpha1-ui1 — Frontend first-press fix
+
+- Accept Home Assistant button state `unknown` before first press; still reject missing/unavailable button entities. Preserve strict validation of numeric/select states and radio-mode interlocks. Display Site Survey start blockers explicitly. No firmware or YAML changes.
+- Chromium regression uses initially unknown buttons and verifies Site Survey press, missing/unavailable handling and existing chart/controls behavior.
+
 # 0.5.3-alpha1 — Passive Site Survey
 
 - Five candidate PHYs: current proxy, three European Meshtastic presets, MeshCore Narrow. Two bounded RX-only visits per profile; automatic restore; explicit distinction between latched preamble/header/RX/error evidence. No payload reads or network identification claims.

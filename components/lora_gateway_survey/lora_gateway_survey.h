@@ -32,6 +32,9 @@ class GatewaySurvey : public Component {
   void set_status(text_sensor::TextSensor *s){status_=s;}
   void set_chunk(unsigned i,text_sensor::TextSensor *s){if(i<chunks_.size())chunks_[i]=s;}
   void start(bool single);void stop();void start_benchmark();void start_site();
+  void set_site_profile(unsigned i,const char *name,uint32_t khz,uint32_t bw_hz,uint8_t bw,uint8_t sf,uint8_t cr,uint8_t preamble,uint16_t sync,uint8_t family){
+   if(i>0&&i<site_custom_.size())site_custom_[i]={name,khz,bw_hz,bw,sf,cr,preamble,sync,static_cast<site_survey::Family>(family)};
+  }
   void set_site_dwell(unsigned seconds){site_dwell_ms_=seconds*1000u;}
   void set_site_result(unsigned i,text_sensor::TextSensor *s){if(i<site_results_.size())site_results_[i]=s;}
   void set_site_summary(text_sensor::TextSensor *s){site_summary_=s;}
@@ -41,11 +44,13 @@ class GatewaySurvey : public Component {
   void site_loop();void site_end(const char *reason);bool site_tune();bool site_poll();void site_publish();
   bool site_read(uint8_t opcode,uint8_t *data,unsigned len);
   bool site_sync(uint16_t &sync);
+  bool site_buffer(uint8_t offset,uint8_t *data,unsigned len);
+  bool site_classify(site_survey::Result &result);
   bool site_active_=false,site_listening_=false;
   uint32_t site_dwell_ms_=15000,site_visit_start_=0,site_poll_due_=0;
   bool site_restore_pending_=false;std::string site_end_reason_;
   unsigned site_index_=0,site_round_=0;
-  std::array<site_survey::Profile,site_survey::COUNT> site_profiles_{};
+  std::array<site_survey::Profile,site_survey::COUNT> site_profiles_{},site_custom_{};
   std::array<site_survey::Result,site_survey::COUNT> site_stats_{};
   std::array<text_sensor::TextSensor*,site_survey::COUNT> site_results_{};
   text_sensor::TextSensor *site_summary_=nullptr;

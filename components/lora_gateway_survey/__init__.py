@@ -1,4 +1,5 @@
 """Optional receive-only survey using the gateway's existing legacy SX126x SPI client."""
+import re
 import esphome.codegen as cg
 import esphome.config_validation as cv
 import esphome.final_validate as fv
@@ -23,7 +24,26 @@ NUMBERS = [
     ('timeout_control', 'LoRa survey monitor timeout', 30, 1800, 's'),
     ('fps_control', 'LoRa survey publication FPS', 1, 5, None),
 ]
+SITE_BW = {'31_25': (2,31250), '62_5': (3,62500), '125': (4,125000), '250': (5,250000), '500': (6,500000)}
+SITE_FAMILY = ['Generic', 'Proxy', 'Meshtastic', 'MeshCore']
+def site_name(value):
+    value=cv.string(value)
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9 _.-]{0,35}',value) or value!=value.strip() or value=='Proxy PHY':
+        raise cv.Invalid('Site profile name: 1-36 ASCII letters/digits/spaces/_.-, not Proxy PHY')
+    return value
+SITE_PROFILE = cv.Schema({
+    cv.Required('name'): site_name,
+    cv.Required('frequency_khz'): cv.int_range(min=863000,max=870000),
+    cv.Required('bandwidth_khz'): cv.one_of(*SITE_BW),
+    cv.Required('spreading_factor'): cv.int_range(min=7,max=12),
+    cv.Optional('coding_rate',default=5): cv.int_range(min=5,max=8),
+    cv.Optional('preamble',default=16): cv.int_range(min=8,max=64),
+    cv.Required('sync_word'): cv.int_range(min=1,max=65534),
+    cv.Optional('family',default='Generic'): cv.one_of(*SITE_FAMILY),
+})
 def check(c):
+    if 'site_profiles' in c and len({p['name'] for p in c['site_profiles']})!=4:
+        raise cv.Invalid('Site profile names must be distinct')
     start,end,step=(c[k] for k in ('start_khz','end_khz','step_khz'))
     if end<start or (end-start)%step or (end-start)//step+1>144:
         raise cv.Invalid('Survey plan requires an aligned endpoint and 1-144 bins')
@@ -58,6 +78,7 @@ CONFIG_SCHEMA = cv.All(cv.Schema({
     cv.Optional('start',default={'name':'LoRa survey start'}): button.button_schema(SurveyButton),
     cv.Optional('single',default={'name':'LoRa survey single sweep'}): button.button_schema(SurveyButton),
     cv.Optional('benchmark',default={'name':'LoRa RF benchmark'}): button.button_schema(SurveyButton),
+    cv.Optional('site_profiles'): cv.All(cv.ensure_list(SITE_PROFILE),cv.Length(min=4,max=4)),
     cv.Optional('site_start',default={'name':'LoRa site survey start'}): button.button_schema(SurveyButton),
     cv.Optional('site_dwell_seconds',default=15): cv.int_range(min=5,max=60),
     cv.Optional('site_summary',default={'name':'LoRa site survey summary'}): text_sensor.text_sensor_schema(),
@@ -100,6 +121,9 @@ async def to_code(c):
     await button.new_button(c['start'],var,1);await button.new_button(c['single'],var,2);await button.new_button(c['stop'],var,0);await button.new_button(c['benchmark'],var,3)
     await button.new_button(c['site_start'],var,4)
     cg.add(var.set_site_dwell(c['site_dwell_seconds']))
+    for i,p in enumerate(c.get('site_profiles',[]),1):
+        bw,hz=SITE_BW[p['bandwidth_khz']]
+        cg.add(var.set_site_profile(i,p['name'],p['frequency_khz'],hz,bw,p['spreading_factor'],p['coding_rate']-4,p['preamble'],p['sync_word'],SITE_FAMILY.index(p['family'])))
     cg.add(var.set_site_summary(await text_sensor.new_text_sensor(c['site_summary'])))
     for i,result in enumerate(c['site_results']): cg.add(var.set_site_result(i,await text_sensor.new_text_sensor(result)))
     for i,chunk in enumerate(c['chunks']): cg.add(var.set_chunk(i,await text_sensor.new_text_sensor(chunk)))

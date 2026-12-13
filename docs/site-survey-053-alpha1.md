@@ -122,3 +122,18 @@ sources is needed before protocol classification can be considered qualified.
 - Meshtastic SX1262 sync mapping: https://github.com/Lora-net/radio_firmware_images/issues/7
 - MeshCore build defaults: https://github.com/meshcore-dev/MeshCore/blob/main/platformio.ini
 - MeshCore Europe narrow example: https://github.com/meshcore-europe/meshcore-info.eu/blob/main/content/en/repeater-guide.md
+
+## UI1 first-press fix
+
+Field log `loragw866-logs (17).txt` confirms the alpha1 firmware boots, runs the spectrum monitor, then returns to operational RX/TX with confirmed tracker snapshots. No Site Survey visit/end is present. The screenshot shows Start disabled and Not run. The card incorrectly rejected `unknown` button state, which HA uses before first press (https://contributors.home-assistant.io/core/entities/button/). UI1 separates button availability from state-value validation; missing/unavailable buttons and existing busy/draft interlocks remain blocked. The site panel explains the reason. Replace browser JS, use `?v=053a1ui1`, retain YAML and firmware. Live Site Survey RF qualification is still pending.
+
+
+## UI2 Site Survey presentation
+
+Field log `loragw866-logs (18).txt` shows all ten visits from 18:42:52.820 through 18:45:08.078; the capture ends during the final visit, so final restore is not established by this file. The accompanying screenshot shows RX evidence for Proxy PHY, Meshtastic Medium Fast and MeshCore Narrow, not confirmed network identities.
+
+UI2 is frontend-only, based on alpha1-ui1. It parses the existing report strings and displays a compact table (MHz, SF, bandwidth, CR, peak RSSI, RX count, observed seconds, preamble, header and errors). RSSI bars are an absolute display scale: 1 below -110 dBm, 2 from -110 dBm, 3 from -90 dBm, 4 from -70 dBm. No RSSI means no bars; these are not SNR or link-quality measures. Counts reflect the reports received after completed visits, not live packet-by-packet data. Unknown/malformed reports are not counted as zero measurements.
+
+The ten-segment progress indicator uses the actual pass and profile in the gateway status. A rotating radar and pulsing current segment indicate RX monitoring, not packet detections. No fabricated countdown or timing assumption is used; custom dwell settings remain compatible. Scan order is locked during listening. Sorting is available when inactive. Stop invokes the existing shared stop entity. The firmware remains the source of truth for completion and restoration. Partial progress may be unavailable after a browser reload if the scan has already ended. The frontend cannot guarantee coherence of separate HA entity updates across a scan boundary because the existing report format has no session ID.
+
+Installation: replace `lora-spectrum-card.js` in `/config/www`, update the resource to `/local/lora-spectrum-card.js?v=053a1ui2`, refresh the browser. The existing card YAML and firmware remain unchanged. Version label: `0.5.3 · A1 UI2`. Regression: Node decoders and Chromium state-feed tests at 340, 620 and 930 px; no live Home Assistant test.

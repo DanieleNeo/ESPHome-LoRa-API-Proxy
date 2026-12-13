@@ -1,4 +1,10 @@
-# ESPHome LoRa API Proxy — 0.5.3-alpha1
+# ESPHome LoRa API Proxy — 0.5.3-alpha2
+
+Alpha2 adds passive structural header evidence for Proxy/Meshtastic/MeshCore and a configurable four-slot external PHY catalog (five total including the live Proxy PHY). These are candidate matches, not authenticated networks; no message decoding or identity export. Rebuild gateway only and replace `/config/www/lora-spectrum-card.js` with `frontend/lora-spectrum-card.js`; use `/local/lora-spectrum-card.js?v=053a2`. Remove the obsolete repository file `frontend/lora-survey-card.js`. Existing YAML and tracker remain compatible. See [alpha2 guide](docs/site-survey-053-alpha2.md).
+
+UI2 adds a compact Site Survey table, absolute RSSI bars, animated scan state, completed-visit progress and a local Stop button. Replace the browser JS and use `/local/lora-spectrum-card.js?v=053a1ui2`. No gateway rebuild or Lovelace YAML change.
+
+UI1 is a frontend-only fix for buttons that have never been pressed. Replace the browser JS and use `/local/lora-spectrum-card.js?v=053a1ui1`. No gateway rebuild or Lovelace YAML change.
 
 0.5.3-alpha1 adds a finite, passive Site Survey of five candidate LoRa PHYs using the existing exclusive monitor lease. It records IRQ evidence and packet RSSI only, never payloads; candidate PHY activity is not a confirmed network identity. Gateway-only rebuild, existing YAML accepted. See [Site Survey alpha1](docs/site-survey-053-alpha1.md).
 
