@@ -1,4 +1,6 @@
-# ESPHome LoRa API Proxy — 0.5.3-alpha2
+# ESPHome LoRa API Proxy — 0.6.0-alpha1
+
+0.6.0-alpha1 discovers public numeric ESPHome sensors automatically when the node has no `sensors:` mapping. Rebuild the node only; the 0.5.3-alpha2 gateway and card are unchanged. Manual mappings remain supported. See [automatic entity discovery](docs/automatic-entities-060-alpha1.md).
 
 Alpha2 adds passive structural header evidence for Proxy/Meshtastic/MeshCore and a configurable four-slot external PHY catalog (five total including the live Proxy PHY). These are candidate matches, not authenticated networks; no message decoding or identity export. Rebuild gateway only and replace `/config/www/lora-spectrum-card.js` with `frontend/lora-spectrum-card.js`; use `/local/lora-spectrum-card.js?v=053a2`. Remove the obsolete repository file `frontend/lora-survey-card.js`. Existing YAML and tracker remain compatible. See [alpha2 guide](docs/site-survey-053-alpha2.md).
 
@@ -30,7 +32,7 @@ Copy `proxy.yaml` and `tracker.yaml` from the repository (or adapt them); no req
 
 ## Custom devices
 
-Declare your own sensors, GPIO, automations, displays and network settings in each YAML. The gateway has no list of remote sensors. The node still explicitly maps 1–16 numeric sensors in `lora_api_node.sensors`, and the full descriptor snapshot must fit 639 bytes before the modern marker. Names, device classes, units and stable object IDs remain explicit. Automatic sensor enumeration and other entity types are planned, not implemented. The native SX126x YAML describes the common bootstrap PHY. The radio manager offers a runtime channel selector within the qualified frequency plan and independently configurable local TX power. Both nodes validate their own channel allowlists. RC4 adds SF7–9, BW125/250, CR4/5–4/8 and preamble 8–32 in RENDEZVOUS mode. RC5 SCAN admits only a finite configurable catalog of four modulation presets, crossed with the locally permitted channels. Shared airtime and power caps remain conservative. Up to eight nodes can enroll and participate in the unanimous transaction. The eight-node resource and RF capacity are not yet qualified.
+Declare your own sensors, GPIO, automations, displays and network settings in each YAML. The gateway has no list of remote sensors. The node automatically enumerates 1–16 public numeric sensors if `lora_api_node.sensors` is omitted; explicit manual maps remain available. Native object IDs, names, units, device classes and decimal precision are reused; the full descriptor must fit 639 bytes before the modern marker. Other entity types are planned, not implemented. The native SX126x YAML describes the common bootstrap PHY. The radio manager offers a runtime channel selector within the qualified frequency plan and independently configurable local TX power. Both nodes validate their own channel allowlists. RC4 adds SF7–9, BW125/250, CR4/5–4/8 and preamble 8–32 in RENDEZVOUS mode. RC5 SCAN admits only a finite configurable catalog of four modulation presets, crossed with the locally permitted channels. Shared airtime and power caps remain conservative. Up to eight nodes can enroll and participate in the unanimous transaction. The eight-node resource and RF capacity are not yet qualified.
 
 ## Tests
 

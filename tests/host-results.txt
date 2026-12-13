@@ -1,5 +1,7 @@
-0.5.3-alpha2 host qualification (simulated radio and browser; no target build)
+0.6.0-alpha1 — host qualification (simulated radio and native registry)
 
+
+--- 060-host.txt ---
 PASS: GNSS fix guard, codec, malformed/truncated data, duplicate IDs, header/nonce, reassembly, replay in RAM, timeout, API dispatch and framing
 PASS: mDNS record validation, publish, no duplicate, add/remove failure retry, DHCP/name change, service loss, offline/recovery (fake backend)
 PASS: profile bounds, encoding, local-only apply, failed backend, diagnostic IDs and availability
@@ -9,23 +11,27 @@ PASS: bounded structural header checks for Proxy, Meshtastic and MeshCore, malfo
 PASS: optimized LUT statistics match reference within one half-dB code over 10000 random bins; exact peak/floor/occupancy and single sample; bounded hold chunks
 PASS: passive survey plan, PLL conversion, linear-power mean, peak, floor, occupancy and bounded chunk framing
 
+--- 060-policy.txt ---
+PASS: EU868 ERP/duty policy, explicit authorized/lab caps, hardware ceiling and laboratory-only opt-in
+PASS: channel allowlists, bootstrap requirement and Python/C++ channel-plan parity
+PASS: finite SCAN modulation catalog, bootstrap preset and subset validation
+PASS: Python/C++ SCAN preset parity
+PASS: actual durable checkpoint expression, unsigned int and unsigned long, rounding and cap boundaries (host type model)
+PASS: RF benchmark parser separates sessions, validates coherent traces, rejects missing/mixed/bad chunks, exports CSV; synthetic data only
 PASS: proxy standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: tracker standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: no required packages; legacy package files still available
 PASS: standalone RX-only survey YAML remote/local parity, exclusive radio ownership, 141 bins and six chunks
 PASS: shared survey example uses identical gateway configuration, Wi-Fi/API/OTA and existing radio pins; no second SPI owner
+PASS: coherent chunk parsing, dBm conversion, rejects missing/mixed sweeps and invalid occupancy
+PASS: authoritative session Max Hold decoding, frame coherence and peak validation
+PASS: Site Survey result validation, missing RSSI, actual visit index and relative display levels
+PASS: alpha2 structural evidence, legacy reports, custom names, slot progress, inconsistent counts rejected
 
-PASS: EU868 ERP/duty policy, explicit authorized/lab caps, hardware ceiling and laboratory-only opt-in
-PASS: channel allowlists, bootstrap requirement and Python/C++ channel-plan parity
-PASS: finite SCAN modulation catalog, bootstrap preset and subset validation
-PASS: Python/C++ SCAN preset parity
-
-PASS: actual durable checkpoint expression, unsigned int and unsigned long, rounding and cap boundaries (host type model)
-
-PASS: RF benchmark parser separates sessions, validates coherent traces, rejects missing/mixed/bad chunks, exports CSV; synthetic data only
-
+--- 060-survey.txt ---
 PASS: simulated SPI RX-only scanner, exact sweep/chunks, start/stop, forbidden TX opcode, invalid RSSI status and BUSY timeout
 
+--- 060-legacy-final.txt ---
 PASS: expired idle airtime checkpoint; failed write retains safe debt; reboot after expiry
 PASS: control reserve, override expiry/default-off, persistent full accounting and fail-closed storage
 PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel verification receipt recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration
@@ -56,8 +62,11 @@ PASS: RENDEZVOUS new peers on operating channel and gateway reboot before durabl
 PASS: RENDEZVOUS new peers on operating channel and gateway reboot after durable migration decision
 PASS: SCAN new peers on operating channel and gateway reboot before durable migration decision
 PASS: SCAN new peers on operating channel and gateway reboot after durable migration decision
+PASS: automatic catalog, native metadata, deterministic ordering, exclusions, unchanged wire/gateway, compact values, GNSS opt-in and fail-closed descriptor validation
 PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend legacy synchronous
+
+--- 060-async-final.txt ---
 PASS: expired idle airtime checkpoint; failed write retains safe debt; reboot after expiry
 PASS: control reserve, override expiry/default-off, persistent full accounting and fail-closed storage
 PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel verification receipt recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration
@@ -82,15 +91,10 @@ PASS: RENDEZVOUS new peers on operating channel and gateway reboot before durabl
 PASS: RENDEZVOUS new peers on operating channel and gateway reboot after durable migration decision
 PASS: SCAN new peers on operating channel and gateway reboot before durable migration decision
 PASS: SCAN new peers on operating channel and gateway reboot after durable migration decision
+PASS: automatic catalog, native metadata, deterministic ordering, exclusions, unchanged wire/gateway, compact values, GNSS opt-in and fail-closed descriptor validation
 PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend native async
 
-PASS: coherent chunk parsing, dBm conversion, rejects missing/mixed sweeps and invalid occupancy
-PASS: authoritative session Max Hold decoding, frame coherence and peak validation
-PASS: Site Survey result validation, missing RSSI, actual visit index and relative display levels
-PASS: alpha2 structural evidence, legacy reports, custom names, slot progress, inconsistent counts rejected
+PASS: Python source syntax
 
-PASS: Chromium — 100 coherent frames, mixed frame rejection, stable controls, edit preservation, validation, confirmed service calls, zoom, aligned cursor, 340/620/930px layouts, unknown first-press buttons, unavailable/missing interlock, Site Survey progress/animation/metrics/sorting/stop/responsive layout, no JS errors
-
-PASS: example catalog YAML parse and Python codegen syntax (not actual ESPHome schema validation).
-Not tested: full ESPHome compilation, physical RF header reception/accuracy, live HA.
+Not tested: full ESPHome target build, physical radio, live Home Assistant entity discovery; frontend unchanged and browser test not rerun.

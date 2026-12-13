@@ -1,7 +1,10 @@
 """Optional Linux host simulation; requires g++ and OpenSSL development headers."""
 from pathlib import Path
-import os, subprocess, tempfile
+import os, subprocess, tempfile, argparse
 root=Path(__file__).resolve().parents[1]
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--backend',choices=['both','legacy','async'],default='both')
+args=parser.parse_args()
 with tempfile.TemporaryDirectory() as d:
     tmp=Path(d)
     # The firmware's include layout is normally created by ESPHome codegen.
@@ -11,7 +14,7 @@ with tempfile.TemporaryDirectory() as d:
     cxx=os.environ.get('CXX','g++')
     flags=[cxx,'-std=c++17','-Wall','-Wextra','-Werror','-O2','-I'+str(root/'tests/sim/stubs'),'-I'+str(tmp)]
     sources=['tests/sim/transport.cpp','components/lora_api_gateway/lora_api_gateway.cpp','components/lora_api_node/lora_api_node.cpp','components/lora_radio/lora_radio.cpp','components/lora_gateway_survey/lora_gateway_survey.cpp']
-    for backend in ('legacy','async'):
+    for backend in ('legacy','async') if args.backend=='both' else (args.backend,):
         extra=['-I'+str(root/'tests/sim/async_stubs')] if backend=='async' else []
         for rel in ('components/lora_radio/lora_radio.cpp','components/lora_api_gateway/mdns_registry.cpp'):
             subprocess.run(flags+extra+['-fsyntax-only',str(root/rel)],check=True)

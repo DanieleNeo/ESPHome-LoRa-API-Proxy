@@ -1,5 +1,7 @@
 #include "lora_api_node.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/application.h"
+#include "entity_catalog.h"
 #include "esphome/core/log.h"
 #include "esphome/components/lora_api_wire/epoch.h"
 #include <esp_mac.h>
@@ -9,14 +11,54 @@ namespace esphome::lora_api_node {
 using namespace lora_api_wire;
 static const char *const TAG="lora_api_node";
 // Reserve an epoch before any encryption, then restore only settings allowed by local policy.
+// Freeze the catalog before reserving an epoch or transmitting. No partial catalog is advertised.
+bool LoraApiNode::prepare_catalog(){
+ if(snapshot_.name.empty())snapshot_.name=App.get_name().c_str();
+ if(snapshot_.friendly.empty()){
+  const auto &friendly=App.get_friendly_name();
+  if(!friendly.empty())snapshot_.friendly=friendly.c_str();
+  if(snapshot_.friendly.empty())snapshot_.friendly=snapshot_.name;
+ }
+ if(auto_discovery_){
+  sources_.clear();snapshot_.fields.clear();
+  std::vector<std::pair<Field,sensor::Sensor*>> discovered;
+  for(auto *s:App.get_sensors()){
+   if(!s||s->is_internal()||s->is_disabled_by_default()||std::find(excluded_.begin(),excluded_.end(),s)!=excluded_.end())continue;
+#ifdef USE_DEVICES
+   if(s->get_device_id()!=0){ESP_LOGW(TAG,"Automatic discovery: sub-device sensor omitted (not representable in current wire format)");continue;}
+#endif
+   std::array<char,OBJECT_ID_MAX_LEN> id{};
+   std::array<char,ENTITY_NAME_BUF_SIZE> name{};
+   std::array<char,MAX_DEVICE_CLASS_LENGTH> cls{};
+   s->write_object_id_to(id.data(),id.size());
+   s->write_name_to(name.data(),name.size());
+   const auto unit=s->get_unit_of_measurement_ref();
+   const char *device_class=s->get_device_class_to(cls);
+   Field f{id.data(),name.data(),unit.empty()?"":unit.c_str(),device_class?device_class:"",uint8_t(std::clamp<int>(s->get_accuracy_decimals(),0,7)),NAN};
+   if(discovered.size()>=MAX_ENTITIES){ESP_LOGE(TAG,"Entity catalog rejected: more than 16 numeric sensors; use exclude_sensors or manual mapping");return false;}
+   discovered.emplace_back(std::move(f),s);
+  }
+  // Stable ordering is independent of ESPHome registration order.
+  std::sort(discovered.begin(),discovered.end(),[](const auto &a,const auto &b){return a.first.id<b.first.id;});
+  for(auto &entry:discovered){sources_.push_back(entry.second);snapshot_.fields.push_back(std::move(entry.first));}
+ }
+ const char *error=validate_catalog(snapshot_);
+ if(error||sources_.size()!=snapshot_.fields.size()){
+  ESP_LOGE(TAG,"Entity catalog rejected: %s. Use exclude_sensors, shorter names or a manual sensors list.",error?error:"source count mismatch");return false;
+ }
+ ESP_LOGI(TAG,"ENTITY_CATALOG mode=%s count=%u",auto_discovery_?"automatic":"manual",unsigned(sources_.size()));
+ for(const auto &f:snapshot_.fields)ESP_LOGI(TAG,"ENTITY_EXPORT id=%s name=%s unit=%s class=%s decimals=%u",f.id.c_str(),f.name.c_str(),f.unit.c_str(),f.cls.c_str(),unsigned(f.decimals));
+ return true;
+}
 void LoraApiNode::setup(){
+ if(!prepare_catalog()){mark_failed();return;}
  if(!radio_||!radio_->is_ready()||esp_read_mac(mac_.data(),ESP_MAC_WIFI_STA)!=ESP_OK||!reserve_epoch("lora_api_node",boot_)||!control_key(key_,mac_,false,up_key_)){ESP_LOGE(TAG,"Cannot initialize radio identity/epoch/key");mark_failed();return;}
  if(!budget_.restore("lap_node_air",millis())){ESP_LOGE(TAG,"Cannot restore durable airtime budget");mark_failed();return;}
  ESP_LOGI(TAG,"Restored airtime debt: %u ms",unsigned(budget_.used));
  nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READONLY,&h)==ESP_OK){uint32_t val=0;if(nvs_get_u32(h,"settings",&val)==ESP_OK){int32_t p=int32_t(val&255)-3;uint32_t t=val>>8;if(valid_operation(Operation::Power,p)&&p<=max_power_&&t>=MIN_INTERVAL&&t<=MAX_INTERVAL){power_=int8_t(p);interval_=t;}}nvs_close(h);}
  radio_->set_rx_start(true);radio_->set_pa_power(power_);radio_->configure();
  if(radio_->is_failed()){mark_failed();return;}
- next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.5.2-alpha1-fix1 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
+ next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.6.0-alpha1 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
 }
 // Store interval and power together in one committed NVS value to avoid partially saved settings.
 bool LoraApiNode::save_settings(int8_t power,uint32_t interval){nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READWRITE,&h)!=ESP_OK)return false;auto e=nvs_set_u32(h,"settings",(interval<<8)|uint32_t(int(power)+3));if(e==ESP_OK)e=nvs_commit(h);nvs_close(h);return e==ESP_OK;}
@@ -252,7 +294,7 @@ void LoraApiNode::loop(){
    auto &f=snapshot_.fields[i];f.value=sources_[i]->has_state()?sources_[i]->state:NAN;
    bool position=f.id=="latitude"||f.id=="longitude"||f.id=="altitude"||f.id=="speed"||f.id=="course";
    bool gps_live=rmc_seen_&&uint32_t(now-last_rmc_)<5000;
-   if((position&&(!gps_live||!fix_valid_))||((f.id=="satellites"||f.id=="hdop")&&!gps_live))f.value=NAN;
+   if(nmea_fix_guard_&&((position&&(!gps_live||!fix_valid_))||((f.id=="satellites"||f.id=="hdop")&&!gps_live)))f.value=NAN;
   }
   // Full descriptors bootstrap or repair the gateway cache; compact frames reuse its schema.
   if(!(force_full_||seq_%10==1?encode_modern(snapshot_,payload_):encode_values(snapshot_,payload_))){ESP_LOGE(TAG,"Snapshot too large or invalid");return;}
@@ -266,5 +308,5 @@ void LoraApiNode::loop(){
  if(!budget_.reserve(now,packet.size(),!discovery_enabled_||join_verified_)){ESP_LOGW(TAG,"Snapshot deferred: telemetry airtime limit or NVS unavailable");sending_=false;force_full_=true;return;}
  if(tx_.start(radio_,packet)){tx_kind_=TxKind::Snapshot;finish_tx();}else next_part_=now+100;
 }
-void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.5.2-alpha1-fix1: %s (%u numeric sensors), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s",discovery_enabled_?"enabled":"legacy",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str());}
+void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.6.0-alpha1: %s (%u numeric sensors), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s",discovery_enabled_?"enabled":"legacy",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str());}
 }

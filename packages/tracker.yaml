@@ -77,24 +77,31 @@ gps:
   altitude:
     id: gnss_alt
     name: Altitude
+    accuracy_decimals: 1
   speed:
     id: gnss_speed
     name: Speed
+    accuracy_decimals: 1
   course:
     id: gnss_course
     name: Course
+    accuracy_decimals: 1
   satellites:
     id: gnss_sats
     name: Satellites
   hdop:
     id: gnss_hdop
     name: HDOP
+    accuracy_decimals: 2
 sensor:
   - platform: adc
     id: bat_voltage
     pin: GPIO1
     attenuation: 12db
     name: Battery voltage
+    device_class: voltage
+    unit_of_measurement: V
+    accuracy_decimals: 2
     update_interval: 30s
     filters:
       - multiply: 4.8837
@@ -116,12 +123,5 @@ lora_api_node:
   radio_key: ${lora_radio_key}
   node_name: loratracker866
   friendly_name: LoRa Tracker
-  sensors:
-    - {source_id: gnss_lat, object_id: latitude, name: Latitude, unit: '°', accuracy_decimals: 6}
-    - {source_id: gnss_lon, object_id: longitude, name: Longitude, unit: '°', accuracy_decimals: 6}
-    - {source_id: gnss_alt, object_id: altitude, name: Altitude, unit: m, accuracy_decimals: 1}
-    - {source_id: gnss_speed, object_id: speed, name: Speed, unit: km/h, device_class: speed, accuracy_decimals: 1}
-    - {source_id: gnss_course, object_id: course, name: Course, unit: '°', accuracy_decimals: 1}
-    - {source_id: gnss_sats, object_id: satellites, name: Satellites}
-    - {source_id: gnss_hdop, object_id: hdop, name: HDOP, accuracy_decimals: 2}
-    - {source_id: bat_voltage, object_id: battery_voltage, name: Battery voltage, unit: V, device_class: voltage, accuracy_decimals: 2}
+  # Discover public numeric sensors directly from ESPHome at boot.
+  nmea_fix_guard: true

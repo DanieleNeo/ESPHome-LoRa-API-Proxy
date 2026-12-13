@@ -1,3 +1,10 @@
+# 0.6.0-alpha1 — Automatic numeric entity discovery
+
+- Enumerate the native numeric sensor registry at late setup; reuse native metadata and stable object IDs. Automatic mode when the explicit sensors list is omitted. Manual mapping remains supported.
+- Exclude internal, disabled-by-default and optionally selected sensor IDs; skip unsupported sub-devices with a warning. Validate IDs, metadata, reserved keys and descriptor size before radio TX.
+- Preserve reference tracker metadata in native YAML and make its NMEA fix guard explicit in automatic mode. Generic automatic nodes no longer suppress sensors named Speed or Altitude without a GPS.
+- No gateway, card, wire or NVS changes. Node-only rebuild. Typed entities and actuators deferred. See `docs/automatic-entities-060-alpha1.md`.
+
 # 0.5.3-alpha2 — Passive structural protocol evidence
 
 - Read bounded candidate headers on successful Site Survey RX; validate documented structural fields for Proxy, Meshtastic and MeshCore. Report match/other/unread; no authentication claims, message decoding or raw header/identity exports.

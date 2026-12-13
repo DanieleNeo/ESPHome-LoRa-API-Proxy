@@ -22,6 +22,9 @@ class LoraApiNode : public Component {
   bool set_airtime_override(bool enabled);
   void set_identity(const std::string &n,const std::string &f){snapshot_.name=n;snapshot_.friendly=f;}
   void set_key_byte(unsigned i,uint8_t v){if(i<key_.size())key_[i]=v;}
+  void set_auto_discovery(bool enabled){auto_discovery_=enabled;}
+  void set_nmea_fix_guard(bool enabled){nmea_fix_guard_=enabled;}
+  void exclude_sensor(sensor::Sensor *s){excluded_.push_back(s);}
   void add_sensor(sensor::Sensor *s,const std::string &id,const std::string &name,const std::string &unit,const std::string &cls,unsigned decimals){sources_.push_back(s);snapshot_.fields.push_back({id,name,unit,cls,uint8_t(decimals),NAN});}
   void receive_packet(const std::vector<uint8_t>&packet,float rssi,float snr);
   // ByteView in newer ESPHome is borrowed; copy before entering the common decoder.
@@ -30,6 +33,9 @@ class LoraApiNode : public Component {
   float get_setup_priority() const override{return setup_priority::LATE;}
   void setup() override;void loop() override;void dump_config() override;
  protected:
+  bool prepare_catalog();
+  bool auto_discovery_=false,nmea_fix_guard_=true;
+  std::vector<sensor::Sensor*> excluded_;
   enum class TxKind { None, Snapshot, Receipt, CommandReceipt, JoinRequest, JoinConfirm };
   TxKind tx_kind_=TxKind::None;
   void finish_tx();

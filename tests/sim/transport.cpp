@@ -8,6 +8,8 @@
 #include "nvs.h"
 #include "esp_mac.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/application.h"
+#include "../../components/lora_api_node/entity_catalog.h"
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
 #include <cassert>
@@ -49,7 +51,7 @@ int gpio_get_level(int pin){return pin==13?busy_gpio:dio_gpio;}
 
 static std::vector<std::string> bench_log;
 void mock_log(const char*,const char* fmt,...){if(std::strncmp(fmt,"RF_BENCH_",9)!=0)return;char buf[512];va_list ap;va_start(ap,fmt);std::vsnprintf(buf,sizeof(buf),fmt,ap);va_end(ap);bench_log.emplace_back(buf);}
-bool sensor::Sensor::has_state(){return true;}
+bool sensor::Sensor::has_state(){return valid;}
 int esp_read_mac(uint8_t *p,int){std::copy(fake_mac.begin(),fake_mac.end(),p);return ESP_OK;}
 int nvs_open(const char *ns,int,nvs_handle_t *h){*h=++handle_seq;nvs_handles[*h]=device_namespace+ns;return ESP_OK;}
 int nvs_get_u32(nvs_handle_t h,const char *k,uint32_t *v){auto it=nvs_values.find(nvs_handles.at(h)+"/"+k);if(it==nvs_values.end())return ESP_ERR_NVS_NOT_FOUND;*v=it->second;return ESP_OK;}
@@ -101,6 +103,9 @@ class Gateway : public lora_api_gateway::LoraApiGateway {
 class Node : public lora_api_node::LoraApiNode {
  public:
   void init(sx126x::SX126x *r,const Key &k,sensor::Sensor *sensor,bool discover=false,const std::string &network="home",const std::string &name="tracker",bool lab=false){set_discovery(discover,network);set_radio(r);set_policy(14,36000,10,22,lab?2:0);set_lab_override_allowed(lab);set_identity(name,name);for(unsigned i=0;i<k.size();i++)set_key_byte(i,k[i]);add_sensor(sensor,"battery","Battery","V","voltage",2);setup();}
+  bool prepare(){return prepare_catalog();}
+  const Snapshot &catalog()const{return snapshot_;}
+  void init_auto(sx126x::SX126x *r,const Key &k){set_auto_discovery(true);set_nmea_fix_guard(false);set_discovery(true,"home");set_radio(r);set_policy(14,36000,10,22,0);for(unsigned i=0;i<k.size();i++)set_key_byte(i,k[i]);setup();}
   bool override_active(){return budget_.override_active(clock_ms);}
   bool associated()const{return join_state_==JoinState::Associated&&join_verified_;}
   void force_snapshot(){next_snapshot_=clock_ms;}
@@ -568,6 +573,36 @@ static void test_shared_survey(const Key &key){
  std::cout<<"PASS: actual shared survey scheduler, exclusive lease, DIO gating, no TX, sweep chunks, migration/power guard, error restoration and continuous exclusive sweeps\n";
 #endif
 }
+static void test_auto_catalog(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};
+ sensor::Sensor speed,battery,hidden,excluded,disabled,unready;
+ speed.object_id="speed";speed.name="Speed";speed.unit="km/h";speed.device_class="speed";speed.decimals=1;speed.state=17;
+ battery.object_id="battery_voltage";battery.name="Battery voltage";battery.unit="V";battery.device_class="voltage";battery.decimals=2;battery.state=3.8f;
+ hidden.object_id="hidden";hidden.name="Hidden";hidden.internal=true;
+ disabled.object_id="disabled";disabled.name="Disabled";disabled.disabled=true;
+ excluded.object_id="excluded";excluded.name="Excluded";
+ unready.object_id="temperature";unready.name="Temperature";unready.unit="°C";unready.valid=false;
+ App.sensors={&speed,&excluded,&hidden,&battery,&disabled,&unready};
+ sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");
+ Node n;n.exclude_sensor(&excluded);n.init_auto(&nr,key);assert(!n.is_failed());
+ assert(n.catalog().name=="auto-node"&&n.catalog().friendly=="Auto node"&&n.catalog().fields.size()==3);
+ assert(n.catalog().fields[0].id=="battery_voltage"&&n.catalog().fields[1].id=="speed"&&n.catalog().fields[2].id=="temperature");
+ assert(n.catalog().fields[0].unit=="V"&&n.catalog().fields[0].cls=="voltage"&&n.catalog().fields[0].decimals==2);
+ step(g,n,gr,nr,25000,key);assert(g.state().online&&n.associated());
+ assert(g.state().sensors[0].id=="battery_voltage"&&g.state().sensors[0].key==p::entity_key("battery_voltage"));
+ assert(g.state().sensors[1].valid()&&g.state().sensors[1].value==17&&!g.state().sensors[2].valid()&&g.state().sensors[2].device_class.empty());
+ unready.valid=true;unready.state=21.5f;battery.state=4.0f;n.force_snapshot();step(g,n,gr,nr,5000,key);
+ assert(g.state().sensors[2].valid()&&g.state().sensors[2].value==21.5f&&g.state().sensors[0].value==4.0f);
+ std::reverse(App.sensors.begin(),App.sensors.end());Node reordered;reordered.set_auto_discovery(true);reordered.exclude_sensor(&excluded);assert(reordered.prepare());assert(schema_fingerprint(n.catalog())==schema_fingerprint(reordered.catalog()));
+ n.set_nmea_fix_guard(true);n.force_snapshot();step(g,n,gr,nr,5000,key);assert(!g.state().sensors[1].valid());
+ auto nv=nvs_values;auto tx=air.size();App.sensors={&battery,&battery};Node duplicate;duplicate.init_auto(&nr,key);assert(duplicate.is_failed()&&nvs_values==nv&&air.size()==tx);
+ App.sensors={};Node empty;empty.set_auto_discovery(true);assert(!empty.prepare());
+ Snapshot invalid=n.catalog();invalid.fields[0].id="proxy_ping";assert(lora_api_node::validate_catalog(invalid));
+ invalid=n.catalog();invalid.fields[0].name=std::string(64,'x');assert(lora_api_node::validate_catalog(invalid));
+ invalid=n.catalog();invalid.fields.clear();for(int i=0;i<17;i++)invalid.fields.push_back({"s"+std::to_string(i),"Sensor","","",0,0});assert(lora_api_node::validate_catalog(invalid));
+ invalid=n.catalog();invalid.fields.clear();for(int i=0;i<16;i++)invalid.fields.push_back({"s"+std::to_string(i),std::string(63,'x'),"","",0,0});assert(lora_api_node::validate_catalog(invalid));
+ App.sensors.clear();air.clear();std::cout<<"PASS: automatic catalog, native metadata, deterministic ordering, exclusions, unchanged wire/gateway, compact values, GNSS opt-in and fail-closed descriptor validation\n";
+}
 int main(){
  Key key{};key.fill(42);sx126x::SX126x gr,nr;sensor::Sensor sensor;sensor.state=3.8f;Gateway g;Node n;g.init(&gr,key,1);n.init(&nr,key,&sensor);
  step(g,n,gr,nr,18000,key);assert(g.state().online&&g.state().immediate&&g.state().max_power==14&&g.state().power.value==10);
@@ -770,6 +805,7 @@ int main(){
  test_multi_restart_hint(key,false);test_multi_restart_hint(key,true);
  test_multi(key,false);test_multi(key,true);test_phy_migration(key);test_scan_profiles(key);
  test_transaction_restart(key,false,false);test_transaction_restart(key,false,true);test_transaction_restart(key,true,false);test_transaction_restart(key,true,true);
+ test_auto_catalog(key);
  std::cout<<"PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection\n";
  std::cout<<"PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend "<<RadioTx::mode()<<"\n";
 }

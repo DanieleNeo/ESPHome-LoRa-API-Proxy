@@ -26,6 +26,8 @@ for name, selected in [('proxy',['lora_api_gateway','lora_api_wire','lora_radio'
     if name=='tracker':
         assert not ({'wifi','api','ota','mqtt'} & set(remote))
         for k in ('uart','gps','sensor','switch','lora_api_node'): assert remote[k]==old[k]
+        assert 'sensors' not in manager and manager['nmea_fix_guard'] is True
+        assert len(remote['gps'])==9 and remote['sensor'][0]['device_class']=='voltage'
     else:
         assert remote['api']==old['api'] and remote['ota']==old['ota']
         assert remote['wifi']==old['wifi']
