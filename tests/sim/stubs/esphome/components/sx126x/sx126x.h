@@ -22,12 +22,13 @@ class SX126x: public Component {public:
  void set_coding_rate(uint8_t x){cr=x;}
  void set_preamble_size(uint16_t x){preamble=x;}
 
- unsigned configurations=0;void configure(){++configurations;scanning=false;}
+ unsigned configurations=0;void configure(){++configurations;scanning=false;packet_type=1;}
  std::vector<std::vector<uint8_t>> spi_frames;std::vector<uint8_t> spi_frame;
+ uint8_t packet_type=1;
  bool scanning=false,bad_survey_sample=false,bad_restore_sample=false;
  void enable(){spi_frame.clear();}
- uint8_t transfer_byte(uint8_t v){spi_frame.push_back(v);if(spi_frame.front()==0x15){if(spi_frame.size()==2)return (scanning?bad_survey_sample:bad_restore_sample)?0xff:0x54;if(spi_frame.size()==3)return 200;}return 0;}
- void disable(){if(spi_frame[0]==0x8b)scanning=true;spi_frames.push_back(spi_frame);}
+ uint8_t transfer_byte(uint8_t v){spi_frame.push_back(v);if(spi_frame.front()==0x11){if(spi_frame.size()==2)return 0x24;if(spi_frame.size()==3)return packet_type;}if(spi_frame.front()==0x15){if(spi_frame.size()==2)return (scanning?bad_survey_sample:bad_restore_sample)?0xff:0x54;if(spi_frame.size()==3)return 200;}return 0;}
+ void disable(){if(spi_frame[0]==0x8b)scanning=true;if(spi_frame[0]==0x8a)packet_type=spi_frame[1];spi_frames.push_back(spi_frame);}
 
  SX126xError transmit_packet(const uint8_t*,size_t);
 #if __has_include("esphome/components/sx126x/sx126x_radio.h")

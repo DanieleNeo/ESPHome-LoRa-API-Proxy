@@ -1,14 +1,15 @@
+0.5.2-rf-bench1 — host qualification
 PASS: GNSS fix guard, codec, malformed/truncated data, duplicate IDs, header/nonce, reassembly, replay in RAM, timeout, API dispatch and framing
 PASS: mDNS record validation, publish, no duplicate, add/remove failure retry, DHCP/name change, service loss, offline/recovery (fake backend)
 PASS: profile bounds, encoding, local-only apply, failed backend, diagnostic IDs and availability
 PASS: control/receipt codec, bounds, duplicate/replay guard, descriptor recovery, compact states, airtime budget, native Number/Button/Text messages
 PASS: immediate codec, session isolation, interleaved ACK/retry, capability bounds, ping, configurable airtime
 PASS: passive survey plan, PLL conversion, linear-power mean, peak, floor, occupancy and bounded chunk framing
-PASS: actual durable checkpoint expression, unsigned int and unsigned long, rounding and cap boundaries (host type model)
 PASS: EU868 ERP/duty policy, explicit authorized/lab caps, hardware ceiling and laboratory-only opt-in
 PASS: channel allowlists, bootstrap requirement and Python/C++ channel-plan parity
 PASS: finite SCAN modulation catalog, bootstrap preset and subset validation
 PASS: Python/C++ SCAN preset parity
+PASS: actual durable checkpoint expression, unsigned int and unsigned long, rounding and cap boundaries (host type model)
 PASS: proxy standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: tracker standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: no required packages; legacy package files still available
@@ -17,6 +18,8 @@ PASS: shared survey example uses identical gateway configuration, Wi-Fi/API/OTA 
 PASS: simulated SPI RX-only scanner, exact sweep/chunks, start/stop, forbidden TX opcode, invalid RSSI status and BUSY timeout
 PASS: coherent chunk parsing, dBm conversion, rejects missing/mixed sweeps and invalid occupancy
 PASS: shared card optional single sweep button, service wiring, live status before first frame and standalone compatibility
+PASS: RF benchmark parser separates sessions, validates coherent traces, rejects missing/mixed/bad chunks, exports CSV; synthetic data only
+PASS: Python source syntax
 PASS: expired idle airtime checkpoint; failed write retains safe debt; reboot after expiry
 PASS: control reserve, override expiry/default-off, persistent full accounting and fail-closed storage
 PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel verification receipt recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration
@@ -30,6 +33,7 @@ PASS: continuous monitor deadline and acquisition timeout; no radio TX during mo
 PASS: bounded single sweep, no incomplete publication, BUSY failure and fail-closed restoration
 PASS: continuous monitor rejects commands, zero gateway TX and airtime, restore committed PHY/NVS and live Ping after Stop
 PASS: actual shared survey scheduler, exclusive lease, DIO gating, no TX, sweep chunks, migration/power guard, error restoration and continuous exclusive sweeps
+PASS: RF benchmark 28 full 141-bin runs, 168 trace chunks, RX-only SPI allowlist, GFSK/XOSC, zero gateway TX/NVS changes, Stop/read error/acquisition deadline, loop release
 PASS: exhausted cold boot recovers after expiry; EU868 override denied; opt-in laboratory local recovery, authenticated remote disable/enable and diagnostic receipts
 PASS: restart hints suppressed without enrolled members, when disabled, with exhausted budget and after bounded window
 PASS: authenticated bounded restart hint, RENDEZVOUS recovery without forced snapshot, wrong key/MAC/network/mode and stale/tampered hint rejection
@@ -72,5 +76,4 @@ PASS: SCAN new peers on operating channel and gateway reboot before durable migr
 PASS: SCAN new peers on operating channel and gateway reboot after durable migration decision
 PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend native async
-PASS: Python source syntax
-NOTE: ESPHome/ESP-IDF target compile, native IRQ/RF behavior, live HA and real multi-node qualification pending. Shared Monitor zero TX refers to gateway, not unmodified remote nodes.
+NOTE: All timings in host transport simulation are simulated. No target build, actual RSSI, actual performance or CPU/API latency qualification has been performed.

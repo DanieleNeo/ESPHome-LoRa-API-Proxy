@@ -37,6 +37,7 @@ CONFIG_SCHEMA = cv.All(cv.Schema({
     cv.Optional('status',default={'name':'LoRa survey status'}): text_sensor.text_sensor_schema(entity_category='diagnostic'),
     cv.Optional('start',default={'name':'LoRa survey start'}): button.button_schema(SurveyButton),
     cv.Optional('single',default={'name':'LoRa survey single sweep'}): button.button_schema(SurveyButton),
+    cv.Optional('benchmark',default={'name':'LoRa RF benchmark'}): button.button_schema(SurveyButton),
     cv.Optional('stop',default={'name':'LoRa survey stop'}): button.button_schema(SurveyButton),
     cv.Required('chunks'): cv.All(cv.ensure_list(text_sensor.text_sensor_schema()),cv.Length(min=6,max=6)),
 }).extend(cv.COMPONENT_SCHEMA),cv.only_with_framework('esp-idf'),check)
@@ -63,5 +64,5 @@ async def to_code(c):
     cg.add(var.set_plan(c['start_khz'],c['end_khz'],c['step_khz'],BW[c['bandwidth_khz']],c['samples_per_bin'],c['settle_ms'],c['sample_spacing_ms'],c['sweep_pause_ms'],-2*c['threshold_dbm']))
     cg.add(var.set_monitor_timeout(c['monitor_timeout_seconds']))
     cg.add(var.set_status(await text_sensor.new_text_sensor(c['status'])))
-    await button.new_button(c['start'],var,1);await button.new_button(c['single'],var,2);await button.new_button(c['stop'],var,0)
+    await button.new_button(c['start'],var,1);await button.new_button(c['single'],var,2);await button.new_button(c['stop'],var,0);await button.new_button(c['benchmark'],var,3)
     for i,chunk in enumerate(c['chunks']): cg.add(var.set_chunk(i,await text_sensor.new_text_sensor(chunk)))

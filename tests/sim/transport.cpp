@@ -14,6 +14,8 @@
 #include <deque>
 #include <map>
 #include <iostream>
+#include <cstdarg>
+#include <cstdio>
 using namespace esphome;
 using namespace esphome::lora_api_wire;
 namespace p=lora_api_gateway::protocol;
@@ -39,11 +41,14 @@ static Phy radio_phy(const sx126x::SX126x &r){return {r.frequency/1000u,uint16_t
 struct Frame {sx126x::SX126x *source;Bytes packet;uint32_t due;uint32_t frequency;Phy phy;};
 static std::deque<Frame> air;
 uint32_t esphome::millis(){return clock_ms;}
-void esphome::delay(uint32_t t){clock_ms+=t;}void esphome::delayMicroseconds(uint32_t){}
+static int64_t clock_us_extra=0;
+int64_t esp_timer_get_time(){return int64_t(clock_ms)*1000+(++clock_us_extra);}
+void esphome::delay(uint32_t t){clock_ms+=t;}void esphome::delayMicroseconds(uint32_t t){clock_us_extra+=t;}
 static bool busy_gpio=false,dio_gpio=false;
 int gpio_get_level(int pin){return pin==13?busy_gpio:dio_gpio;}
 
-void mock_log(const char*,const char*,...){}
+static std::vector<std::string> bench_log;
+void mock_log(const char*,const char* fmt,...){if(std::strncmp(fmt,"RF_BENCH_",9)!=0)return;char buf[512];va_list ap;va_start(ap,fmt);std::vsnprintf(buf,sizeof(buf),fmt,ap);va_end(ap);bench_log.emplace_back(buf);}
 bool sensor::Sensor::has_state(){return true;}
 int esp_read_mac(uint8_t *p,int){std::copy(fake_mac.begin(),fake_mac.end(),p);return ESP_OK;}
 int nvs_open(const char *ns,int,nvs_handle_t *h){*h=++handle_seq;nvs_handles[*h]=device_namespace+ns;return ESP_OK;}
@@ -391,6 +396,31 @@ static void test_airtime_recovery(const Key &key){
  lab.lab_command(true);step(lab,tracker,gr2,nr2,10000,key);assert(tracker.override_active()&&lab.state().airtime_override.value==1);
  std::cout<<"PASS: exhausted cold boot recovers after expiry; EU868 override denied; opt-in laboratory local recovery, authenticated remote disable/enable and diagnostic receipts\n";
 }
+static void test_rf_bench(const Key &key){
+#if !LAP_NATIVE_ASYNC
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;clock_us_extra=0;bench_log.clear();
+ sx126x::SX126x radio;Gateway gw;gw.init(&radio,key,1);
+ lora_gateway_survey::GatewaySurvey survey;text_sensor::TextSensor status;survey.set_gateway(&gw);survey.set_busy_gpio(13);survey.set_dio1_gpio(14);survey.set_status(&status);survey.setup();
+ const auto nvs_before=nvs_values;const auto tx_before=gw.radio_tx_count();
+ survey.start_benchmark();
+ for(unsigned i=0;i<200000&&status.published.find("Gateway mode - RF benchmark complete")!=0;++i){clock_ms+=HighFrequencyLoopRequester::active?1:16;gw.loop();survey.loop();}
+ assert(!gw.survey_owned()&&radio.packet_type==1&&radio.frequency==868300000&&HighFrequencyLoopRequester::active==0);
+ assert(status.published.find("Gateway mode - RF benchmark complete")==0&&gw.radio_tx_count()==tx_before&&nvs_values==nvs_before);
+ unsigned results=0,traces=0,metrics=0;for(auto &l:bench_log){if(l.find("RF_BENCH_RESULT")==0){++results;assert(l.find("bins=141")!=std::string::npos);}if(l.find("RF_BENCH_TRACE")==0)++traces;if(l.find("RF_BENCH_METRIC")==0)++metrics;}
+ assert(results==28&&traces==28*6&&metrics==28*lora_gateway_survey::rf_bench::COUNT);
+ bool gfsk=false,xosc=false;for(auto &f:radio.spi_frames){assert(f[0]==0x80||f[0]==0x08||f[0]==0x02||f[0]==0x8b||f[0]==0x86||f[0]==0x82||f[0]==0x15||f[0]==0x8a||f[0]==0x8c||f[0]==0x11);gfsk|=f[0]==0x8a&&f[1]==0;xosc|=f[0]==0x80&&f[1]==1;}
+ assert(gfsk&&xosc);
+ survey.start_benchmark();survey.loop();assert(gw.survey_owned());survey.stop();assert(!gw.survey_owned()&&HighFrequencyLoopRequester::active==0);
+ survey.start_benchmark();survey.loop();radio.bad_survey_sample=true;for(int i=0;i<100;++i){++clock_ms;gw.loop();survey.loop();}assert(!gw.survey_owned()&&radio.packet_type==1&&HighFrequencyLoopRequester::active==0);radio.bad_survey_sample=false;
+ // Exercise Stop and recovery while the modem really is in GFSK, not only LoRa.
+ survey.start_benchmark();for(unsigned i=0;i<200000&&radio.packet_type!=0;++i){clock_ms+=HighFrequencyLoopRequester::active?1:16;gw.loop();survey.loop();}
+ assert(gw.survey_owned()&&radio.packet_type==0);survey.stop();assert(!gw.survey_owned()&&radio.packet_type==1&&HighFrequencyLoopRequester::active==0);
+ dio_gpio=true;survey.start_benchmark();for(int i=0;i<18001;++i){clock_ms+=10;gw.loop();survey.loop();}assert(!gw.survey_owned()&&status.published.find("Gateway mode - RF benchmark timeout")==0);dio_gpio=false;
+ std::cout<<"PASS: RF benchmark 28 full 141-bin runs, 168 trace chunks, RX-only SPI allowlist, GFSK/XOSC, zero gateway TX/NVS changes, Stop/read error/acquisition deadline, loop release\n";
+#else
+ (void)key;
+#endif
+}
 static void test_shared_survey(const Key &key){
  nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;
  sx126x::SX126x radio;Gateway gw;gw.init(&radio,key,1);
@@ -651,7 +681,7 @@ int main(){
  j.scan=false;assert(!decode_join(encode_join(j),decoded));
  j.profile.frequency=868300000;j.profile.sf=12;assert(!decode_join(encode_join(j),decoded));
  std::cout<<"PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile\n";
- test_shared_survey(key);test_airtime_recovery(key);test_restart_admission(key);test_restart_hint(key,false);test_restart_hint(key,true);
+ test_shared_survey(key);test_rf_bench(key);test_airtime_recovery(key);test_restart_admission(key);test_restart_hint(key,false);test_restart_hint(key,true);
  test_multi_restart_hint(key,false);test_multi_restart_hint(key,true);
  test_multi(key,false);test_multi(key,true);test_phy_migration(key);test_scan_profiles(key);
  test_transaction_restart(key,false,false);test_transaction_restart(key,false,true);test_transaction_restart(key,true,false);test_transaction_restart(key,true,true);

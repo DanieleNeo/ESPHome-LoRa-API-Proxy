@@ -15,3 +15,7 @@ The 869.525 MHz investigation is an initial use case: nominal hardware frequency
 ## Monitor ownership (alpha3 decision)
 
 Operational and Monitor are mutually exclusive on a shared radio. Spectrum Monitor repeats passive RSSI sweeps until explicit Stop or a safety timeout. The planned protocol-aware Site Survey runs a finite passive search and restores Operational automatically, including on cancellation/error/timeout. No gateway transmission or airtime reservation occurs while Monitor owns the radio. Coordinated remote-node silence requires a separate authenticated pre-monitor transaction, with bounded leases and explicit failure handling; its radio messages must be accounted for before entering Monitor. Do not silently freeze or bypass remote airtime budgets.
+
+## RF-BENCH 1 feasibility gate
+
+Before alpha4, measure the existing shared radio with normal/fast loop, RC/XOSC, BUSY timing and GFSK receive-only sweeps. See [RF-BENCH](rf-bench-052.md). Choose a backend and production acquisition plan only after examining field results.

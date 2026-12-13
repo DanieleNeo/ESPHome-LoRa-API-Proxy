@@ -1,3 +1,9 @@
+# 0.5.2-rf-bench1 — Experimental acquisition benchmark (alpha3 overlay)
+
+- Add an explicit gateway RF benchmark button and bounded exclusive RX-only test suite: 12 cases, 28 fixed 141-bin sweeps, normal/fast loop, RC/XOSC standby, separate BUSY polling comparison, LoRa/GFSK, multiple sample counts and settle/spacing comparisons.
+- Microsecond acquisition metrics, paced diagnostic traces, heap snapshots, CSV log parser. Stop/180-second deadline/error restore the native operational PHY; verify RX and LoRa packet type, inhibit TX on restoration failure. No protocol, NVS format, policy, tracker, production survey timings or card changes.
+- Host simulation verifies orchestration and safety guards, not RF timing or target build. Alternative driver and hardware Spectral Scan comparisons remain future experiments. See `docs/rf-bench-052.md`.
+
 # 0.5.2-alpha3 — Exclusive passive monitor
 
 - Replace shared Hybrid scheduling with continuous exclusive receive-only monitoring, retaining a one-shot sweep option. The gateway retains the lease during inter-sweep delays; Stop, completion (one-shot), safety deadline or errors restore the full operating PHY. Default deadline 300 s, configurable 30–1800 s, includes waiting for acquisition. No gateway LoRa transmission or airtime reservation while the radio is owned by Monitor. Reject remote commands rather than replaying them after Stop. Native Wi-Fi/API/OTA remain configured.

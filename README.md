@@ -1,4 +1,6 @@
-# ESPHome LoRa API Proxy — 0.5.2-alpha3
+# ESPHome LoRa API Proxy — 0.5.2-rf-bench1 (experimental alpha3 overlay)
+
+RF-BENCH 1 adds an optional manually triggered receive-only benchmark on the shared legacy gateway radio. It leaves the ordinary alpha3 scan and wire protocol unchanged. See [RF-BENCH instructions](docs/rf-bench-052.md) before running. Gateway-only rebuild, no YAML or card changes. Target speed and measurement quality remain unverified.
 
 Alpha3 replaces Hybrid slices with exclusive, continuous RX-only Monitor mode on the shared gateway SX126x. Start monitor until Stop or safety timeout (default 300 s); Single sweep returns automatically. The gateway makes no LoRa transmissions during Monitor. Uncoordinated remote nodes can still transmit and retry; their airtime remains subject to their own policy. No node firmware update from alpha1-fix1. See [Monitor mode](docs/monitor-mode-052-alpha3.md).
 

@@ -4,6 +4,8 @@
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/components/lora_api_gateway/lora_api_gateway.h"
 #include "survey_core.h"
+#include "esphome/core/helpers.h"
+#include "rf_bench.h"
 #include <initializer_list>
 namespace esphome::lora_gateway_survey {
 class GatewaySurvey : public Component {
@@ -15,11 +17,22 @@ class GatewaySurvey : public Component {
   void set_monitor_timeout(uint32_t seconds){timeout_ms_=seconds*1000u;}
   void set_status(text_sensor::TextSensor *s){status_=s;}
   void set_chunk(unsigned i,text_sensor::TextSensor *s){if(i<chunks_.size())chunks_[i]=s;}
-  void start(bool single);void stop();
+  void start(bool single);void stop();void start_benchmark();
   void setup() override;void loop() override;void dump_config() override;
   float get_setup_priority() const override{return setup_priority::LATE;}
  protected:
   bool ready();bool write(std::initializer_list<uint8_t> bytes);bool sample(uint8_t &raw);bool tune_bin();bool acquire();bool release();void fail(const char *reason);
+  void bench_loop();bool bench_setup_case();bool bench_step();void bench_report();void bench_report_step();void bench_end(const char *reason);
+  bool bench_packet_type(uint8_t expected);
+  bool bench_active_=false,bench_configured_=false,bench_tuned_=false,bench_reporting_=false,bench_verify_restore_=false;
+  unsigned bench_case_=0,bench_repeat_=0,bench_report_index_=0;
+  int64_t bench_elapsed_=0,bench_report_started_=0;
+  uint32_t bench_report_due_=0;
+  int64_t bench_due_=0,bench_started_=0,bench_last_exit_=0,bench_bin_started_=0;
+  uint32_t bench_frequency_=863000;
+  rf_bench::Metrics bench_metrics_{};
+  std::vector<uint8_t> bench_readings_;std::vector<lora_survey::Bin> bench_bins_;
+  HighFrequencyLoopRequester bench_fast_loop_;
   void publish(const char *s){if(status_)status_->publish_state(s);}
   lora_api_gateway::LoraApiGateway *gateway_=nullptr;
   int busy_gpio_=-1,dio1_gpio_=-1;bool running_=false,single_=false,tuned_=false,restore_pending_=false;
@@ -30,7 +43,7 @@ class GatewaySurvey : public Component {
 };
 class SurveyButton:public button::Button {
  public:SurveyButton(GatewaySurvey *p,int mode):parent_(p),mode_(mode){}
- protected:void press_action() override{if(mode_==0)parent_->stop();else parent_->start(mode_==2);}
+ protected:void press_action() override{if(mode_==0)parent_->stop();else if(mode_==3)parent_->start_benchmark();else parent_->start(mode_==2);}
  private:GatewaySurvey *parent_;int mode_;
 };
 }
