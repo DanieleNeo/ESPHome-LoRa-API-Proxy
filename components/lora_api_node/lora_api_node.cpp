@@ -2,6 +2,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/application.h"
 #include "entity_catalog.h"
+#include "event_updates.h"
 #include "esphome/core/log.h"
 #include "esphome/components/lora_api_wire/epoch.h"
 #include <esp_mac.h>
@@ -31,12 +32,13 @@ bool LoraApiNode::prepare_catalog(){
    std::array<char,OBJECT_ID_MAX_LEN> id{};std::array<char,ENTITY_NAME_BUF_SIZE> name{};std::array<char,MAX_DEVICE_CLASS_LENGTH> cls{};
    entity->write_object_id_to(id.data(),id.size());entity->write_name_to(name.data(),name.size());
    f.id=id.data();f.name=name.data();const char *device_class=entity->get_device_class_to(cls);f.cls=device_class?device_class:"";
+   if(snapshot_.extended){std::array<char,MAX_ICON_LENGTH> icon{};const char *v=entity->get_icon_to(icon);f.icon=v?v:"";f.category=uint8_t(entity->get_entity_category());}
    return std::find(excluded_ids_.begin(),excluded_ids_.end(),f.id)==excluded_ids_.end();
   };
 #ifdef USE_SENSOR
   for(auto *s:App.get_sensors()){
    if(std::find(excluded_.begin(),excluded_.end(),s)!=excluded_.end())continue;
-   Field f;if(!meta(s,f))continue;const auto unit=s->get_unit_of_measurement_ref();f.unit=unit.empty()?"":unit.c_str();f.decimals=uint8_t(std::clamp<int>(s->get_accuracy_decimals(),0,7));
+   Field f;if(!meta(s,f))continue;const auto unit=s->get_unit_of_measurement_ref();f.unit=unit.empty()?"":unit.c_str();f.decimals=uint8_t(std::clamp<int>(s->get_accuracy_decimals(),0,7));if(snapshot_.extended)f.state_class=uint8_t(s->get_state_class());
    discovered.emplace_back(std::move(f),[s](Field &v){v.value=s->has_state()?s->state:NAN;});
   }
 #endif
@@ -52,7 +54,11 @@ bool LoraApiNode::prepare_catalog(){
    discovered.emplace_back(std::move(f),[s](Field &v){const auto &state=s->state;v.text_valid=s->has_state()&&valid_text(state);v.text=v.text_valid?state:std::string{};});
   }
 #endif
-  [[maybe_unused]] auto allowed=[&](const Field &f){return std::find(actuator_ids_.begin(),actuator_ids_.end(),f.id)!=actuator_ids_.end();};
+  unsigned skipped=0;
+  [[maybe_unused]] auto allowed=[&](const Field &f){
+   if(std::find(actuator_ids_.begin(),actuator_ids_.end(),f.id)!=actuator_ids_.end())return true;
+   ++skipped;ESP_LOGI(TAG,"ENTITY_SKIPPED id=%s reason=actuator_not_authorized",f.id.c_str());return false;
+  };
 #ifdef USE_SWITCH
   for(auto *s:App.get_switches()){
    Field f;if(!meta(s,f)||!allowed(f))continue;f.kind=EntityKind::Switch;
@@ -77,18 +83,50 @@ bool LoraApiNode::prepare_catalog(){
   }
 #endif
   for(const auto &id:actuator_ids_)if(!actuators_.count(id)){ESP_LOGE(TAG,"Actuator not found or not public: %s",id.c_str());return false;}
-  if(discovered.size()>MAX_ENTITIES){ESP_LOGE(TAG,"Entity catalog rejected: more than 16 entities; use exclude_entities or manual mapping");return false;}
+  ESP_LOGI(TAG,"ACTUATOR_CATALOG exported=%u not_authorized=%u",unsigned(actuators_.size()),skipped);
+  if(discovered.size()>MAX_ENTITIES){ESP_LOGE(TAG,"Entity catalog rejected: more than 32 entities; use exclude_entities or manual mapping");return false;}
   // Stable ordering is independent of ESPHome registration order.
   std::sort(discovered.begin(),discovered.end(),[](const auto &a,const auto &b){return a.first.id<b.first.id;});
-  for(auto &entry:discovered){sources_.push_back(std::move(entry.second));snapshot_.fields.push_back(std::move(entry.first));}
+  for(auto &entry:discovered){if(snapshot_.extended&&entry.first.kind!=EntityKind::Numeric)entry.first.state_class=0;sources_.push_back(std::move(entry.second));snapshot_.fields.push_back(std::move(entry.first));}
  }
  const char *error=validate_catalog(snapshot_);
  if(error||sources_.size()!=snapshot_.fields.size()){
   ESP_LOGE(TAG,"Entity catalog rejected: %s. Use exclude_entities, shorter names or a manual sensors list.",error?error:"source count mismatch");return false;
  }
- ESP_LOGI(TAG,"ENTITY_CATALOG mode=%s count=%u",auto_discovery_?"automatic":"manual",unsigned(sources_.size()));
+ event_indices_.clear();
+ for(size_t i=0;i<snapshot_.fields.size();++i){
+  const auto &f=snapshot_.fields[i];
+  if(event_updates_&&f.kind!=EntityKind::Button&&(event_default(f.kind)||std::find(event_ids_.begin(),event_ids_.end(),f.id)!=event_ids_.end()))event_indices_.push_back(i);
+ }
+ for(const auto &id:event_ids_){
+  auto it=std::find_if(snapshot_.fields.begin(),snapshot_.fields.end(),[&](const Field &f){return f.id==id&&f.kind!=EntityKind::Button;});
+  if(it==snapshot_.fields.end()){ESP_LOGE(TAG,"Event entity not exported or has no state: %s",id.c_str());return false;}
+ }
+ ESP_LOGI(TAG,"EVENT_CATALOG enabled=%s count=%u min_interval_ms=%u",event_updates_?"yes":"no",unsigned(event_indices_.size()),unsigned(event_min_ms_));
+ ESP_LOGI(TAG,"ENTITY_CATALOG mode=%s count=%u format=%s",auto_discovery_?"automatic":"manual",unsigned(sources_.size()),snapshot_.extended?"extended":"legacy");
+ Snapshot worst=snapshot_;for(auto &f:worst.fields)if(f.kind==EntityKind::Text){f.text.assign(MAX_TEXT_BYTES,'x');f.text_valid=true;}Bytes catalog_bytes;encode_modern(worst,catalog_bytes);catalog_max_parts_=(catalog_bytes.size()+CHUNK-1)/CHUNK;
+ ESP_LOGI(TAG,"CATALOG_CAPACITY bytes=%u limit=%u fragments=%u",unsigned(catalog_bytes.size()),unsigned(snapshot_.extended?MAX_DESCRIPTOR:LEGACY_DESCRIPTOR),unsigned(catalog_max_parts_));
  for(const auto &f:snapshot_.fields)ESP_LOGI(TAG,"ENTITY_EXPORT id=%s name=%s unit=%s class=%s decimals=%u kind=%u",f.id.c_str(),f.name.c_str(),f.unit.c_str(),f.cls.c_str(),unsigned(f.decimals),unsigned(f.kind));
  return true;
+}
+void LoraApiNode::read_field(size_t i,Field &f,uint32_t now){
+ sources_[i](f);if(f.kind!=EntityKind::Numeric)return;
+ const bool position=f.id=="latitude"||f.id=="longitude"||f.id=="altitude"||f.id=="speed"||f.id=="course";
+ const bool gps_live=rmc_seen_&&uint32_t(now-last_rmc_)<5000;
+ if(nmea_fix_guard_&&((position&&(!gps_live||!fix_valid_))||((f.id=="satellites"||f.id=="hdop")&&!gps_live)))f.value=NAN;
+}
+bool LoraApiNode::changed_event(uint32_t now){
+ if(!event_updates_||event_indices_.empty()||!seq_||force_full_||
+    (discovery_enabled_&&!join_verified_)||migration_token_||channel_trial_||pending_channel_||
+    !event_due(now,last_snapshot_start_,last_event_poll_,event_min_ms_))return false;
+ last_event_poll_=now;
+ for(size_t i:event_indices_){
+  Field current=snapshot_.fields[i];read_field(i,current,now);
+  if(event_state_changed(snapshot_.fields[i],current)){
+   ESP_LOGD(TAG,"EVENT_UPDATE id=%s",current.id.c_str());return true;
+  }
+ }
+ return false;
 }
 bool LoraApiNode::execute_actuator(const Control &c){
  if(!discovery_enabled_||!join_verified_||migration_token_||channel_trial_||pending_channel_||c.sequence||c.schema!=schema_fingerprint(snapshot_)||c.value<0||size_t(c.value)>=snapshot_.fields.size())return false;
@@ -105,7 +143,7 @@ void LoraApiNode::setup(){
  nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READONLY,&h)==ESP_OK){uint32_t val=0;if(nvs_get_u32(h,"settings",&val)==ESP_OK){int32_t p=int32_t(val&255)-3;uint32_t t=val>>8;if(valid_operation(Operation::Power,p)&&p<=max_power_&&t>=MIN_INTERVAL&&t<=MAX_INTERVAL){power_=int8_t(p);interval_=t;}}nvs_close(h);}
  radio_->set_rx_start(true);radio_->set_pa_power(power_);radio_->configure();
  if(radio_->is_failed()){mark_failed();return;}
- next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.6.0-alpha3 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
+ next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.6.0-alpha5 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
 }
 // Store interval and power together in one committed NVS value to avoid partially saved settings.
 bool LoraApiNode::save_settings(int8_t power,uint32_t interval){nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READWRITE,&h)!=ESP_OK)return false;auto e=nvs_set_u32(h,"settings",(interval<<8)|uint32_t(int(power)+3));if(e==ESP_OK)e=nvs_commit(h);nvs_close(h);return e==ESP_OK;}
@@ -299,7 +337,7 @@ bool LoraApiNode::pump_channel(uint32_t now){
  if(!deadline_reached(now,switch_due_)||!tx_.ready(radio_))return true;
  if(!tune(pending_phy_)){restart_discovery(now);channel_recover_=!scan_discovery_;return true;}
  active_channel_=pending_channel_;pending_channel_=0;channel_switch_ready_=false;
- channel_trial_=true;channel_deadline_=migration_committed_?migration_lease_:now+MIGRATION_TRIAL_MS;trial_rearm_due_=now+8000;
+ channel_trial_=true;channel_deadline_=migration_committed_?migration_lease_:now+(catalog_max_parts_>LEGACY_CHUNKS?CHANNEL_TRIAL_LEASE_MS:MIGRATION_TRIAL_MS);trial_rearm_due_=now+8000;
  waiting_=sending_=receipt_pending_=command_receipt_pending_=false;force_full_=true;
  next_snapshot_=now+1500;ESP_LOGI(TAG,"Testing operating PHY %u kHz / SF%u / BW%.2f / CR4/%u / P%u",unsigned(active_channel_),unsigned(active_phy_.sf),double(active_phy_.bw),unsigned(active_phy_.cr),unsigned(active_phy_.preamble));return true;
 }
@@ -335,26 +373,28 @@ void LoraApiNode::loop(){
    ESP_LOGW(TAG,"Trial ACK absent; radio reconfigured on %u kHz",unsigned(active_channel_));
   }
   part_=0;sending_=true;next_part_=now+retry_jitter(mac_,boot_,seq_,retry_);ESP_LOGW(TAG,"Snapshot %u ACK timeout; retry %u",unsigned(seq_),retry_);}else {ESP_LOGW(TAG,"Snapshot %u unacknowledged; next transmission includes descriptor",unsigned(seq_));force_full_=true;next_snapshot_=now+15000;if(discovery_enabled_){restart_discovery(now);return;}}}
- if(!sending_&&!waiting_&&!receipt_pending_&&!command_receipt_pending_&&int32_t(now-next_snapshot_)>=0){
-  next_snapshot_=now+interval_*1000u;if(seq_==UINT32_MAX){mark_failed();return;}++seq_;retry_=0;receipt_packet_.clear();
-  // Read ESPHome sensor states once per snapshot; stale GNSS fixes are not valid positions.
-  for(size_t i=0;i<sources_.size();i++){
-   auto &f=snapshot_.fields[i];sources_[i](f);if(f.kind!=EntityKind::Numeric)continue;
-   bool position=f.id=="latitude"||f.id=="longitude"||f.id=="altitude"||f.id=="speed"||f.id=="course";
-   bool gps_live=rmc_seen_&&uint32_t(now-last_rmc_)<5000;
-   if(nmea_fix_guard_&&((position&&(!gps_live||!fix_valid_))||((f.id=="satellites"||f.id=="hdop")&&!gps_live)))f.value=NAN;
-  }
+ if(!sending_&&!waiting_&&!receipt_pending_&&!command_receipt_pending_&&(int32_t(now-next_snapshot_)>=0||changed_event(now))){
+  next_snapshot_=now+interval_*1000u;last_snapshot_start_=now;if(seq_==UINT32_MAX){mark_failed();return;}++seq_;retry_=0;receipt_packet_.clear();
+  // Read ESPHome states once and freeze the payload for all retransmissions.
+  for(size_t i=0;i<sources_.size();i++)read_field(i,snapshot_.fields[i],now);
   // Full descriptors bootstrap or repair the gateway cache; compact frames reuse its schema.
-  if(!(force_full_||seq_%10==1?encode_modern(snapshot_,payload_):encode_values(snapshot_,payload_))){ESP_LOGE(TAG,"Snapshot too large or invalid");return;}
+  if(!(force_full_||seq_%10==1?encode_modern(snapshot_,payload_):encode_values(snapshot_,payload_))){force_full_=true;ESP_LOGE(TAG,"Snapshot too large or invalid");return;}
   part_=0;count_=(payload_.size()+CHUNK-1)/CHUNK;sending_=true;next_part_=now;
  }
  if(!sending_||int32_t(now-next_part_)<0)return;
  if(!tx_.ready(radio_)){if(uint32_t(now-next_part_)>8000u){sending_=false;force_full_=true;next_snapshot_=now+15000;ESP_LOGW(TAG,"Snapshot deferred: radio unavailable");}return;}
+ // Do not begin a large descriptor when the complete attempt cannot fit the
+ // current rolling-hour budget. Each fragment still needs a durable reservation.
+ if(part_==0&&count_>LEGACY_CHUNKS){
+  uint32_t cost=0;for(size_t off=0;off<payload_.size();off+=CHUNK)cost+=phy_airtime_ms(HEADER+TAG_SIZE+std::min(CHUNK,payload_.size()-off),active_phy_);
+  budget_.expire(now);const auto cap=(!discovery_enabled_||join_verified_)?budget_.telemetry_limit(now):budget_.effective_limit(now);
+  if(cost>cap||budget_.used>cap-cost){sending_=false;force_full_=true;next_snapshot_=now+interval_*1000u;ESP_LOGW(TAG,"Large snapshot deferred: airtime budget insufficient for complete attempt (%u ms)",unsigned(cost));return;}
+ }
  size_t off=part_*CHUNK,len=std::min(CHUNK,payload_.size()-off);Header h{mac_,boot_,seq_,uint8_t(part_),uint8_t(count_)};Bytes packet;
  if(discovery_enabled_)h.version=ASSOCIATED_VERSION;
- if(!seal(discovery_enabled_?association_.data:key_,h,payload_.data()+off,len,packet)){ESP_LOGE(TAG,"Encryption failed");sending_=false;return;}
+ if(!seal(discovery_enabled_?association_.data:key_,h,payload_.data()+off,len,packet)){ESP_LOGE(TAG,"Encryption failed");sending_=false;force_full_=true;return;}
  if(!budget_.reserve(now,packet.size(),!discovery_enabled_||join_verified_)){ESP_LOGW(TAG,"Snapshot deferred: telemetry airtime limit or NVS unavailable");sending_=false;force_full_=true;return;}
  if(tx_.start(radio_,packet)){tx_kind_=TxKind::Snapshot;finish_tx();}else next_part_=now+100;
 }
-void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.6.0-alpha3: %s (%u entities), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s",discovery_enabled_?"enabled":"legacy",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str());}
+void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.6.0-alpha5: %s (%u entities), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s",discovery_enabled_?"enabled":"legacy",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str());}
 }

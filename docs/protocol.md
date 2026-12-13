@@ -65,3 +65,8 @@ Alpha2 typed snapshots and extended PHY tokens preserve legacy numeric frames an
 ## Alpha3 extension
 
 See [authorized actuators and extended PHY](actuator-entities-060-alpha3.md) for the new typed descriptors, catalog-bound standalone commands and wide PHY tokens. The existing formats remain supported.
+
+
+## Alpha4 and alpha5 extensions
+
+Alpha4 adds change-triggered snapshots without a new wire encoding. Alpha5 adds the `00 FE` extended descriptor (see [extended catalog](extended-catalog-060-alpha5.md)), preserves the old `00 FF` typed and numeric codecs and raises the data-frame fragment count to eight. Control and discovery remain single-fragment. The GCM header, key derivation, nonce, authentication, compact update layout and NVS records are unchanged. The gateway must be upgraded before sending extended descriptors.

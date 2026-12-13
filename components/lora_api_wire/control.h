@@ -28,7 +28,7 @@ inline Bytes encode_receipt(const Receipt &r){Bytes b{2};b.insert(b.end(),r.targ
 inline bool decode_receipt(const Bytes &b,Receipt &r){if((b.size()!=29&&b.size()!=33&&b.size()!=46)||b[0]!=2)return false;r.immediate=b.size()>=33;r.airtime=b.size()==46;r.lab_override_allowed=r.lab_override_active=false;r.airtime_used=r.airtime_limit=r.airtime_wait=0;r.max_power=r.immediate?int8_t(b[30]):10;r.hardware_max=r.immediate?b[31]:10;r.profile=r.immediate?b[32]:0;if(r.immediate&&(b[29]!=2||r.max_power<-3||r.max_power>22||r.hardware_max>22||r.max_power>r.hardware_max||r.profile>2))return false;std::copy_n(b.begin()+1,6,r.target.begin());r.epoch=get32(b.data()+7);r.sequence=get32(b.data()+11);r.status=b[15];r.power=int8_t(b[16]);r.interval=get32(b.data()+17);r.rssi=get_float(b.data()+21);r.snr=get_float(b.data()+25);if(r.airtime){auto flags=b[33];r.lab_override_allowed=flags&1;r.lab_override_active=flags&2;r.airtime_used=get32(b.data()+34);r.airtime_limit=get32(b.data()+38);r.airtime_wait=get32(b.data()+42);if(flags>3||(r.lab_override_allowed&&r.profile!=2)||(r.lab_override_active&&!r.lab_override_allowed)||r.airtime_used>3600000||r.airtime_limit>3600000||r.airtime_wait>3604)return false;}return r.epoch&&r.sequence&&r.status<=1&&valid_operation(Operation::Power,r.power)&&r.power<=r.max_power&&r.interval>=MIN_INTERVAL&&r.interval<=MAX_INTERVAL;}
 // Numeric-only snapshots retain their historical wire bytes. A new marker after
 // the existing modern prefix distinguishes typed descriptors from old name lengths.
-constexpr uint8_t TYPED_DESCRIPTOR=255;
+constexpr uint8_t TYPED_DESCRIPTOR=255, EXTENDED_DESCRIPTOR=254;
 inline bool typed(const Snapshot &s){for(const auto &f:s.fields)if(f.kind!=EntityKind::Numeric)return true;return false;}
 inline bool valid_text(const std::string &s){
  if(s.size()>MAX_TEXT_BYTES)return false;
@@ -56,29 +56,30 @@ inline bool get_typed_value(const Bytes &b,size_t &p,Field &f){
  default:return false;}
 }
 inline bool encode_typed(const Snapshot &s,Bytes &b){
- b={0,TYPED_DESCRIPTOR};if(!typed(s)||!valid_id(s.name,true)||!putstr(b,s.name,31)||!putstr(b,s.friendly,63)||s.fields.empty()||s.fields.size()>MAX_ENTITIES)return false;
+ b={0,s.extended?EXTENDED_DESCRIPTOR:TYPED_DESCRIPTOR};if((!s.extended&&!typed(s))||!valid_id(s.name,true)||!putstr(b,s.name,31)||!putstr(b,s.friendly,63)||s.fields.empty()||s.fields.size()>(s.extended?MAX_ENTITIES:LEGACY_ENTITIES))return false;
  b.push_back(uint8_t(s.fields.size()));std::set<std::string> ids;
  for(const auto &f:s.fields){if(!valid_id(f.id)||!ids.insert(f.id).second||f.decimals>7)return false;
   b.push_back(uint8_t(f.kind));if(!putstr(b,f.id,31)||!putstr(b,f.name,63)||!putstr(b,f.unit,16)||!putstr(b,f.cls,24))return false;
-  b.push_back(f.decimals);if(f.kind==EntityKind::Number){if(!valid_number_traits(f.minimum,f.maximum,f.step))return false;put_float(b,f.minimum);put_float(b,f.maximum);put_float(b,f.step);}if(!put_typed_value(b,f))return false;
- }return b.size()<=CHUNK*MAX_CHUNKS;
+  b.push_back(f.decimals);if(f.kind==EntityKind::Number){if(!valid_number_traits(f.minimum,f.maximum,f.step))return false;put_float(b,f.minimum);put_float(b,f.maximum);put_float(b,f.step);}if(s.extended){if(f.category>2||(f.kind==EntityKind::Numeric&&f.state_class>4)||!valid_text(f.icon)||f.icon.size()>63||!putstr(b,f.icon,63))return false;b.push_back(f.category);b.push_back(f.kind==EntityKind::Numeric?f.state_class:0);}
+  if(!put_typed_value(b,f))return false;
+ }return b.size()<=(s.extended?MAX_DESCRIPTOR:LEGACY_DESCRIPTOR);
 }
 inline bool decode_typed(const Bytes &b,Snapshot &out){
- if(b.size()<3||b.size()>CHUNK*MAX_CHUNKS||b[0]!=0||b[1]!=TYPED_DESCRIPTOR)return false;
- Snapshot s;size_t p=2;if(!getstr(b,p,s.name,31)||!valid_id(s.name,true)||!getstr(b,p,s.friendly,63)||p>=b.size())return false;
- unsigned n=b[p++];if(!n||n>MAX_ENTITIES)return false;std::set<std::string> ids;
+ if(b.size()<3||b.size()>MAX_DESCRIPTOR||b[0]!=0||(b[1]!=TYPED_DESCRIPTOR&&b[1]!=EXTENDED_DESCRIPTOR))return false;
+ Snapshot s;s.extended=b[1]==EXTENDED_DESCRIPTOR;if(!s.extended&&b.size()>LEGACY_DESCRIPTOR)return false;size_t p=2;if(!getstr(b,p,s.name,31)||!valid_id(s.name,true)||!getstr(b,p,s.friendly,63)||p>=b.size())return false;
+ unsigned n=b[p++];if(!n||n>(s.extended?MAX_ENTITIES:LEGACY_ENTITIES))return false;std::set<std::string> ids;
  for(unsigned i=0;i<n;++i){if(p>=b.size())return false;Field f;f.kind=EntityKind(b[p++]);if(!getstr(b,p,f.id,31)||!valid_id(f.id)||!ids.insert(f.id).second||!getstr(b,p,f.name,63)||!getstr(b,p,f.unit,16)||!getstr(b,p,f.cls,24)||p>=b.size())return false;
- f.decimals=b[p++];if(f.kind==EntityKind::Number){if(b.size()-p<12)return false;f.minimum=get_float(b.data()+p);f.maximum=get_float(b.data()+p+4);f.step=get_float(b.data()+p+8);p+=12;if(!valid_number_traits(f.minimum,f.maximum,f.step))return false;}if(f.decimals>7||!get_typed_value(b,p,f))return false;s.fields.push_back(std::move(f));}
- if(p!=b.size()||!typed(s))return false;
+ f.decimals=b[p++];if(f.kind==EntityKind::Number){if(b.size()-p<12)return false;f.minimum=get_float(b.data()+p);f.maximum=get_float(b.data()+p+4);f.step=get_float(b.data()+p+8);p+=12;if(!valid_number_traits(f.minimum,f.maximum,f.step))return false;}if(s.extended){if(!getstr(b,p,f.icon,63)||!valid_text(f.icon)||b.size()-p<2)return false;f.category=b[p++];f.state_class=b[p++];if(f.category>2||f.state_class>4||(f.kind!=EntityKind::Numeric&&f.state_class!=0))return false;}if(f.decimals>7||!get_typed_value(b,p,f))return false;s.fields.push_back(std::move(f));}
+ if(p!=b.size()||(!s.extended&&!typed(s)))return false;
  out=std::move(s);return true;
 }
-inline bool encode_modern(const Snapshot &s,Bytes &b){if(typed(s))return encode_typed(s,b);if(!encode(s,b)||b.size()>=CHUNK*MAX_CHUNKS)return false;b.insert(b.begin(),MODERN_SNAPSHOT);return true;}
-inline bool decode_snapshot(const Bytes &b,Snapshot &s,bool &modern){modern=!b.empty()&&b[0]==MODERN_SNAPSHOT;if(!modern)return decode(b,s);if(b.size()>=2&&b[1]==TYPED_DESCRIPTOR)return decode_typed(b,s);return decode(Bytes(b.begin()+1,b.end()),s);}
+inline bool encode_modern(const Snapshot &s,Bytes &b){if(s.extended||typed(s))return encode_typed(s,b);if(!encode(s,b)||b.size()>=LEGACY_DESCRIPTOR)return false;b.insert(b.begin(),MODERN_SNAPSHOT);return true;}
+inline bool decode_snapshot(const Bytes &b,Snapshot &s,bool &modern){modern=!b.empty()&&b[0]==MODERN_SNAPSHOT;if(!modern)return decode(b,s);if(b.size()>=2&&(b[1]==TYPED_DESCRIPTOR||b[1]==EXTENDED_DESCRIPTOR))return decode_typed(b,s);return decode(Bytes(b.begin()+1,b.end()),s);}
 // Numeric fingerprints and compact frames are byte-identical to alpha1.
-inline uint32_t schema_fingerprint(Snapshot s){for(auto &f:s.fields){f.value=0;f.text.clear();f.text_valid=true;}Bytes b;if(!(typed(s)?encode_typed(s,b):encode(s,b)))return 0;uint32_t h=2166136261u;for(auto v:b){h^=v;h*=16777619u;}return h;}
+inline uint32_t schema_fingerprint(Snapshot s){for(auto &f:s.fields){f.value=0;f.text.clear();f.text_valid=true;}Bytes b;if(!((s.extended||typed(s))?encode_typed(s,b):encode(s,b)))return 0;uint32_t h=2166136261u;for(auto v:b){h^=v;h*=16777619u;}return h;}
 inline bool is_compact(const Bytes &b){return b.size()>=2&&b[0]==0&&b[1]==0;}
-inline bool encode_values(const Snapshot &s,Bytes &b){auto h=schema_fingerprint(s);if(!h)return false;b={0,0};put32(b,h);b.push_back(uint8_t(s.fields.size()));for(auto &f:s.fields)if(!put_typed_value(b,f))return false;return b.size()<=CHUNK*MAX_CHUNKS;}
-inline bool decode_values(const Bytes &b,const Snapshot &descriptor,Snapshot &out){if(!is_compact(b)||b.size()<7||b.size()>CHUNK*MAX_CHUNKS||b[6]!=descriptor.fields.size()||get32(b.data()+2)!=schema_fingerprint(descriptor))return false;Snapshot s=descriptor;size_t p=7;for(auto &f:s.fields)if(!get_typed_value(b,p,f))return false;if(p!=b.size())return false;out=std::move(s);return true;}
+inline bool encode_values(const Snapshot &s,Bytes &b){auto h=schema_fingerprint(s);if(!h)return false;b={0,0};put32(b,h);b.push_back(uint8_t(s.fields.size()));for(auto &f:s.fields)if(!put_typed_value(b,f))return false;return b.size()<=(s.extended?MAX_DESCRIPTOR:LEGACY_DESCRIPTOR);}
+inline bool decode_values(const Bytes &b,const Snapshot &descriptor,Snapshot &out){if(!is_compact(b)||b.size()<7||b.size()>(descriptor.extended?MAX_DESCRIPTOR:LEGACY_DESCRIPTOR)||b[6]!=descriptor.fields.size()||get32(b.data()+2)!=schema_fingerprint(descriptor))return false;Snapshot s=descriptor;size_t p=7;for(auto &f:s.fields)if(!get_typed_value(b,p,f))return false;if(p!=b.size())return false;out=std::move(s);return true;}
 inline bool same_message(const Header &a,const Header &b){return a.mac==b.mac&&a.boot==b.boot&&a.seq==b.seq;}
 // Small deterministic jitter spreads retries between independently timed peers.
 // This is not a cryptographic random source and does not change packet identity.

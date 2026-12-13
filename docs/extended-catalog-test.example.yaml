@@ -1,0 +1,39 @@
+# Append the six list items below to the EXISTING sensor: block on the tracker.
+# Do not create a duplicate top-level sensor key. Remove them after the test.
+sensor:
+  - platform: template
+    name: Alpha5 Energy
+    id: alpha5_energy
+    unit_of_measurement: kWh
+    device_class: energy
+    state_class: total_increasing
+    entity_category: diagnostic
+    icon: mdi:counter
+    accuracy_decimals: 2
+    update_interval: 60s
+    lambda: return 12.50f;
+  - platform: template
+    name: Alpha5 01
+    id: alpha5_01
+    update_interval: 60s
+    lambda: return 1.0f;
+  - platform: template
+    name: Alpha5 02
+    id: alpha5_02
+    update_interval: 60s
+    lambda: return 2.0f;
+  - platform: template
+    name: Alpha5 03
+    id: alpha5_03
+    update_interval: 60s
+    lambda: return 3.0f;
+  - platform: template
+    name: Alpha5 04
+    id: alpha5_04
+    update_interval: 60s
+    lambda: return 4.0f;
+  - platform: template
+    name: Alpha5 05
+    id: alpha5_05
+    update_interval: 60s
+    lambda: return 5.0f;

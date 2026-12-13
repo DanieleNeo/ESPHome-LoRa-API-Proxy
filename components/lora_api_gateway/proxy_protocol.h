@@ -43,7 +43,8 @@ inline uint32_t entity_key(const std::string &id) {
 }
 // cached values retain their own expiry and dirty bit; invalid values are sent as missing state.
 struct Entity {
-  std::string id,name,unit,device_class;
+  std::string id,name,unit,device_class,icon;
+  uint8_t category=0,state_class=1;
   uint32_t key=0, last_rx=0, timeout_ms=900000;
   unsigned decimals=0; bool received=false, dirty=false, diagnostic=false;
   float value=std::numeric_limits<float>::quiet_NaN();
@@ -95,15 +96,15 @@ struct Node {
     }
   }
 };
-inline Message hello(const Node &n) { Bytes b;uint_field(b,1,1);uint_field(b,2,15);str_field(b,3,"LoRa API Proxy 0.6.0-alpha3");str_field(b,4,n.name);return {2,std::move(b)}; }
-inline Message device_info(const Node &n) { Bytes b;str_field(b,2,n.name);str_field(b,3,n.mac);str_field(b,4,"2026.11.0");str_field(b,6,"LoRa remote node (proxy)");str_field(b,8,"loraproxy.virtual_node");str_field(b,9,"0.6.0-alpha3");str_field(b,12,"LoRa API Proxy");str_field(b,13,n.friendly);return {10,std::move(b)}; }
+inline Message hello(const Node &n) { Bytes b;uint_field(b,1,1);uint_field(b,2,15);str_field(b,3,"LoRa API Proxy 0.6.0-alpha5");str_field(b,4,n.name);return {2,std::move(b)}; }
+inline Message device_info(const Node &n) { Bytes b;str_field(b,2,n.name);str_field(b,3,n.mac);str_field(b,4,"2026.11.0");str_field(b,6,"LoRa remote node (proxy)");str_field(b,8,"loraproxy.virtual_node");str_field(b,9,"0.6.0-alpha5");str_field(b,12,"LoRa API Proxy");str_field(b,13,n.friendly);return {10,std::move(b)}; }
 inline Message sensor_info(const Entity &e) { Bytes b;str_field(b,1,e.id);fixed_field(b,2,e.key);str_field(b,3,e.name);
- if(e.kind==lora_api_wire::EntityKind::Switch){str_field(b,9,e.device_class);return {17,std::move(b)};}
- if(e.kind==lora_api_wire::EntityKind::Button){str_field(b,8,e.device_class);return {61,std::move(b)};}
- if(e.kind==lora_api_wire::EntityKind::Number){float_field(b,6,e.minimum);float_field(b,7,e.maximum);float_field(b,8,e.step);str_field(b,11,e.unit);str_field(b,13,e.device_class);return {49,std::move(b)};}
- if(e.kind==lora_api_wire::EntityKind::Binary){str_field(b,5,e.device_class);return {12,std::move(b)};}
- if(e.kind==lora_api_wire::EntityKind::Text){str_field(b,8,e.device_class);return {18,std::move(b)};}
- str_field(b,6,e.unit);uint_field(b,7,e.decimals);str_field(b,9,e.device_class);uint_field(b,10,1);if(e.diagnostic)uint_field(b,13,2);return {16,std::move(b)}; }
+ if(e.kind==lora_api_wire::EntityKind::Switch){if(!e.icon.empty())str_field(b,5,e.icon);if(e.category)uint_field(b,8,e.category);str_field(b,9,e.device_class);return {17,std::move(b)};}
+ if(e.kind==lora_api_wire::EntityKind::Button){if(!e.icon.empty())str_field(b,5,e.icon);if(e.category)uint_field(b,7,e.category);str_field(b,8,e.device_class);return {61,std::move(b)};}
+ if(e.kind==lora_api_wire::EntityKind::Number){if(!e.icon.empty())str_field(b,5,e.icon);if(e.category)uint_field(b,12,e.category);float_field(b,6,e.minimum);float_field(b,7,e.maximum);float_field(b,8,e.step);str_field(b,11,e.unit);str_field(b,13,e.device_class);return {49,std::move(b)};}
+ if(e.kind==lora_api_wire::EntityKind::Binary){if(!e.icon.empty())str_field(b,8,e.icon);if(e.category)uint_field(b,9,e.category);str_field(b,5,e.device_class);return {12,std::move(b)};}
+ if(e.kind==lora_api_wire::EntityKind::Text){if(!e.icon.empty())str_field(b,5,e.icon);if(e.category)uint_field(b,7,e.category);str_field(b,8,e.device_class);return {18,std::move(b)};}
+ if(!e.icon.empty()){str_field(b,5,e.icon);}str_field(b,6,e.unit);uint_field(b,7,e.decimals);str_field(b,9,e.device_class);uint_field(b,10,e.state_class);if(e.diagnostic||e.category)uint_field(b,13,e.diagnostic?2:e.category);return {16,std::move(b)}; }
 inline void init_controls(Node &n){n.power.id="proxy_tx_power";n.power.name="LoRa TX power";n.power.key=entity_key(n.power.id);n.power.unit="dBm";n.interval.id="proxy_tx_interval";n.interval.name="LoRa transmission interval";n.interval.key=entity_key(n.interval.id);n.interval.unit="s";n.command_rtt.id="proxy_command_rtt";n.command_rtt.name="LoRa command latency";n.command_rtt.key=entity_key(n.command_rtt.id);n.command_rtt.unit="ms";n.command_rtt.diagnostic=true;
  auto init=[](Entity &e,const char *id,const char *name,const char *unit){e.id=id;e.name=name;e.key=entity_key(id);e.unit=unit;e.diagnostic=true;e.timeout_ms=420000;};
  init(n.airtime_used,"proxy_airtime_used","LoRa airtime used","ms");init(n.airtime_limit,"proxy_airtime_limit","LoRa airtime limit","ms");init(n.airtime_wait,"proxy_airtime_wait","LoRa airtime estimated wait","s");init(n.airtime_override,"proxy_airtime_override","LoRa laboratory override active","");}

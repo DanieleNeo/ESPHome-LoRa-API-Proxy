@@ -32,6 +32,7 @@ static std::string device_namespace;
 static unsigned settings_writes=0,handle_seq=0;
 static unsigned descriptor_count=0,command_tx=0,drop_receipts=0;
 static bool drop_all_receipts=false;
+static bool drop_extended_part_once=false;
 static uint32_t drop_snapshot_frequency=0,drop_ack_frequency=0,expect_gateway_frequency=0;
 static Operation last_op=Operation::None;static bool lose_commit_receipt=false;
 static Operation drop_multi_op=Operation::None;static int drop_multi_slot=-1;static bool drop_multi_receipt=false;
@@ -109,8 +110,12 @@ class Node : public lora_api_node::LoraApiNode {
   bool override_active(){return budget_.override_active(clock_ms);}
   bool associated()const{return join_state_==JoinState::Associated&&join_verified_;}
   void force_snapshot(){next_snapshot_=clock_ms;}
+  void force_descriptor(){force_full_=true;next_snapshot_=clock_ms;}
+  void limit_telemetry_remaining(uint32_t extra){budget_.expire(clock_ms);budget_.limit_ms=(budget_.used+extra)*10/9;}
   int power()const{return power_;}
   unsigned interval()const{return interval_;}
+  uint32_t sequence()const{return seq_;}
+  void deny_airtime(){budget_.limit_ms=0;}
 };
 static void step(Gateway &g,Node &n,sx126x::SX126x &gr,sx126x::SX126x &nr,uint32_t duration,const Key &key){
  for(uint32_t end=clock_ms+duration;clock_ms<end;clock_ms+=10){
@@ -137,7 +142,7 @@ static void step(Gateway &g,Node &n,sx126x::SX126x &gr,sx126x::SX126x &nr,uint32
      if(unseal(k,f.packet,h,b)&&decode_join(b,j)&&j.kind==JoinKind::Request){++join_requests;if(old_request.empty())old_request=f.packet;}
      else{++join_confirms;if(old_confirm.empty())old_confirm=f.packet;if(drop_join_confirm){--drop_join_confirm;continue;}}
      g.receive_packet(f.packet,-91,10);continue;}
-    if(h.version==ASSOCIATED_VERSION){if(drop_snapshot_frequency==f.frequency)continue;++descriptor_count;if(associated_snapshot.empty())associated_snapshot=f.packet;g.receive_packet(f.packet,-91,10);continue;}
+    if(h.version==ASSOCIATED_VERSION){if(drop_snapshot_frequency==f.frequency)continue;if(drop_extended_part_once&&h.count>4&&h.index==2){drop_extended_part_once=false;continue;}++descriptor_count;if(associated_snapshot.empty())associated_snapshot=f.packet;g.receive_packet(f.packet,-91,10);continue;}
     if(h.version==1){++descriptor_count;if(first_full_snapshot.empty()&&h.count==1){Bytes raw;Header check;assert(unseal(key,f.packet,check,raw));if(!is_compact(raw))first_full_snapshot=f.packet;}}else if(h.version==CONTROL_VERSION&&((lose_commit_receipt&&last_op==Operation::ChannelCommit)||(drop_snapshot_frequency==f.frequency&&last_op==Operation::ChannelVerify))){
      Header sent;Receipt rr;Bytes rb;if(parse_header(last_command,sent)&&g.session().valid&&unseal(g.session().up,f.packet,h,rb)&&decode_receipt(rb,rr)&&rr.sequence==sent.seq)continue;
     }else if(drop_all_receipts||drop_receipts){if(drop_receipts)--drop_receipts;continue;}g.receive_packet(f.packet,-91,10);}
@@ -653,6 +658,54 @@ static void test_actuators(const Key &key){
  Node bad;bad.set_auto_discovery(true);bad.export_actuator("internal_switch");assert(!bad.prepare());
  App.switches.clear();App.buttons.clear();App.numbers.clear();air.clear();std::cout<<"PASS: native switch/number states, actuator dispatch, invalid step, dropped receipt and duplicate button command, explicit export allowlist\n";
 }
+static void test_extended_catalog(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};drop_receipts=0;drop_all_receipts=false;
+ std::array<sensor::Sensor,31> sensors;SimSwitch relay;relay.object_id="zz_relay";relay.name="Test relay";relay.category=1;relay.icon="mdi:toggle-switch";
+ for(unsigned i=0;i<sensors.size();++i){auto &e=sensors[i];e.object_id="s"+std::to_string(i);e.name="Meter "+std::to_string(i);e.unit="kWh";e.state=float(i);e.state_class=2;e.category=2;e.icon="mdi:flash";App.sensors.push_back(&e);}
+ App.switches={&relay};sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");Node n;n.set_extended_catalog(true);n.export_actuator("zz_relay");n.init_auto(&nr,key);assert(!n.is_failed()&&n.catalog().fields.size()==32);
+ Bytes descriptor;assert(encode_modern(n.catalog(),descriptor)&&descriptor.size()>7*CHUNK&&descriptor.size()<=MAX_DESCRIPTOR);
+ step(g,n,gr,nr,45000,key);assert(g.radio_associated()&&n.associated());auto &fields=g.state().sensors;
+ assert(fields.size()==36&&fields[0].state_class==2&&fields[0].category==2&&fields[0].icon=="mdi:flash"&&fields[31].id=="zz_relay"&&fields[31].category==1);
+ p::Bytes b;p::fixed_field(b,1,p::entity_key("zz_relay"));p::uint_field(b,2,1);g.queue_command({33,b});step(g,n,gr,nr,8000,key);assert(relay.state==1&&relay.calls==1&&fields[31].value==1);
+ sensors[0].state=100;n.force_snapshot();step(g,n,gr,nr,6000,key);assert(fields[0].value==100);
+ Node legacy;legacy.set_auto_discovery(true);assert(!legacy.prepare());
+ App.sensors.resize(1);assert(legacy.prepare());assert(!legacy.catalog().extended);
+ // Boot directly on a slow operational PHY and lose one fragment during the
+ // first large descriptor. A complete retry must still associate the node.
+ App.sensors.clear();for(auto &sensor:sensors)App.sensors.push_back(&sensor);
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;const Phy slow{868300,125,10,8,32};assert(slow.valid()&&7*(phy_airtime_ms(194,slow)+2000)>30000u);
+ nvs_values["lap_channel/preferred"]=phy_code(slow);sx126x::SX126x gr2,nr2;Gateway g2;g2.set_policy(14,3600000,2);g2.init(&gr2,key,2);g2.set_discovery(true,true,"home");Node n2;n2.set_extended_catalog(true);n2.export_actuator("zz_relay");n2.init_auto(&nr2,key);n2.set_policy(14,3600000,10,22,2);drop_extended_part_once=true;
+ step(g2,n2,gr2,nr2,210000,key);assert(!drop_extended_part_once&&g2.active_phy()==slow&&g2.radio_associated()&&n2.associated()&&g2.state().sensors.size()==36);
+ // No partial transmission if the complete large descriptor cannot fit.
+ n2.limit_telemetry_remaining(5000);const auto sent=descriptor_count;const auto sequence=n2.sequence();
+ // force the full descriptor cadence, without mutating its content.
+ n2.force_descriptor();step(g2,n2,gr2,nr2,5000,key);assert(n2.sequence()==sequence+1&&descriptor_count==sent);
+ App.sensors.clear();App.switches.clear();air.clear();std::cout<<"PASS: 32-entity extended descriptor over eight fragments, metadata, compact state, authenticated actuator at index 31, slow PHY/lost fragment recovery, airtime deferral and legacy catalog bounds\n";
+}
+static void test_event_updates(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};drop_receipts=0;drop_all_receipts=false;
+ sensor::Sensor ordinary,selected;ordinary.object_id="ordinary";ordinary.name="Ordinary";ordinary.state=20;selected.object_id="selected";selected.name="Selected";selected.state=20;selected.decimals=1;
+ binary_sensor::BinarySensor door;door.object_id="door";door.name="Door";
+ text_sensor::TextSensor msg;msg.object_id="message";msg.name="Message";msg.state="Ready";
+ SimSwitch relay;relay.object_id="relay";relay.name="Relay";relay.valid=true;
+ SimNumber number;number.object_id="setpoint";number.name="Setpoint";number.traits={10,30,.5f};number.state=20;
+ App.sensors={&ordinary,&selected};App.binary_sensors={&door};App.text_sensors={&msg};App.switches={&relay};App.numbers={&number};
+ sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");Node n;n.export_actuator("relay");n.export_actuator("setpoint");n.add_event_entity("selected");n.add_event_entity("message");n.init_auto(&nr,key);assert(!n.is_failed());
+ step(g,n,gr,nr,25000,key);assert(n.associated());auto &v=g.state().sensors;assert(v.size()==10);assert(v[0].id=="door"&&v[1].id=="message"&&v[2].id=="ordinary"&&v[3].id=="relay"&&v[4].id=="selected"&&v[5].id=="setpoint");
+ auto seq=n.sequence();ordinary.state=22;selected.state=20.01f;step(g,n,gr,nr,12000,key);assert(n.sequence()==seq);
+ door.state=true;step(g,n,gr,nr,4000,key);assert(n.sequence()==seq+1&&v[0].value==1&&v[2].value==22);
+ seq=n.sequence();relay.state=true;number.state=21.5f;msg.state="Changed";selected.state=20.2f;
+ step(g,n,gr,nr,2000,key);assert(n.sequence()==seq);step(g,n,gr,nr,12000,key);assert(n.sequence()==seq+1&&v[1].text=="Changed"&&v[3].value==1&&v[4].value==20.2f&&v[5].value==21.5f);
+ seq=n.sequence();selected.state=20.4f;step(g,n,gr,nr,14000,key);assert(n.sequence()==seq+1&&v[4].value==20.4f);
+ seq=n.sequence();msg.state="Text only";step(g,n,gr,nr,14000,key);assert(n.sequence()==seq+1&&v[1].text=="Text only");
+ seq=n.sequence();door.valid=false;step(g,n,gr,nr,14000,key);assert(n.sequence()==seq+1&&!v[0].valid());
+ seq=n.sequence();step(g,n,gr,nr,12000,key);assert(n.sequence()==seq);
+ n.set_event_updates(false,10);door.valid=true;door.state=false;step(g,n,gr,nr,12000,key);assert(n.sequence()==seq&&!v[0].valid());
+ n.force_snapshot();step(g,n,gr,nr,5000,key);assert(v[0].valid()&&v[0].value==0);
+ n.set_event_updates(true,10);seq=n.sequence();n.deny_airtime();door.state=true;step(g,n,gr,nr,16000,key);assert(n.sequence()==seq+1&&v[0].value==0);step(g,n,gr,nr,16000,key);assert(n.sequence()==seq+1); // budget denial must not cause event retry storms
+ Node bad;bad.set_auto_discovery(true);bad.add_event_entity("not_exported");assert(!bad.prepare());
+ App.sensors.clear();App.binary_sensors.clear();App.text_sensors.clear();App.switches.clear();App.numbers.clear();air.clear();std::cout<<"PASS: event snapshots, coalescing, rate limit, numeric opt-in and precision, text opt-in, invalid states, disable, airtime deferral and unknown ID rejection\n";
+}
 static void test_wide_phy(const Key &key){
  nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};
  sensor::Sensor temp;temp.state=20;sx126x::SX126x gr,nr;Gateway g;Node n;g.set_policy(14,3600000,2);g.add_lab_channel(868300);g.add_lab_channel(865000);g.init(&gr,key,1);g.set_discovery(true,true,"home");n.add_lab_channel(868300);n.add_lab_channel(865000);n.init(&nr,key,&temp,true,"home","tracker",true);n.set_policy(14,3600000,10,22,2);
@@ -864,7 +917,7 @@ int main(){
  test_multi_restart_hint(key,false);test_multi_restart_hint(key,true);
  test_multi(key,false);test_multi(key,true);test_phy_migration(key);test_scan_profiles(key);
  test_transaction_restart(key,false,false);test_transaction_restart(key,false,true);test_transaction_restart(key,true,false);test_transaction_restart(key,true,true);
- test_auto_catalog(key);test_typed_catalog(key);test_lab_channels(key);test_actuators(key);test_wide_phy(key);
+ test_auto_catalog(key);test_typed_catalog(key);test_lab_channels(key);test_actuators(key);test_extended_catalog(key);test_event_updates(key);test_wide_phy(key);
  std::cout<<"PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection\n";
  std::cout<<"PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend "<<RadioTx::mode()<<"\n";
 }

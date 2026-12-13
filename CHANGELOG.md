@@ -1,3 +1,17 @@
+# 0.6.0-alpha5 — Extended entity capacity and metadata
+
+- Bounded extended descriptor marker `00 FE`, 32 entities, 1280 bytes and eight authenticated 160-byte fragments; unchanged physical frame size. Legacy `00 FF` typed and numeric descriptors remain decodable with their original limits.
+- Native ESPHome icon, entity category and numeric state class propagated through the virtual API and included in catalog fingerprints. Explicit `extended_catalog: false` fallback, default true. Object IDs, keys and actuator authorization unchanged.
+- Bounded 60 s assembly deadline and 10 s inter-fragment idle limit and 20 s radio scheduling hold for larger snapshots, retry restart handling, longer association trial and duplicate-final response window; preflight complete large-attempt airtime, retain durable per-fragment reservations. Updated passive Proxy header matcher and capacity diagnostics.
+- Gateway-first upgrade; no mandatory YAML, card or NVS changes. See `docs/extended-catalog-060-alpha5.md` and `tests/host-results.txt` for qualification scope.
+
+# 0.6.0-alpha4 — Change-triggered state updates
+
+- Early authenticated snapshots for binary sensors and authorized switches/numbers, opt-in numeric/text sensors, state validity detection and numeric display-precision comparison. Minimum early-update interval defaults to 10 seconds; latest-state coalescing, not an event journal.
+- Keep periodic snapshots, remote actuator follow-up, catalog schema, ACK/retry behavior, GNSS guard, PHY and durable airtime policy. No changes to wire format, NVS keys or frontend.
+- Log eligible but non-authorized actuators and event catalog summary. Unknown object IDs fail closed. No mandatory YAML change; optional `event_updates`, `event_min_interval`, `event_entities`.
+- Gateway and node version labels updated. Host tests and both simulated transport backends pass. Target compilation and physical qualification pending; see `docs/event-updates-060-alpha4.md`.
+
 # 0.6.0-alpha3 — Authorized actuators and extended PHY
 
 - Native opt-in Switch, Button and Number discovery and authenticated commands, catalog binding, validated numeric range and step, receipt deduplication and authoritative state snapshots.

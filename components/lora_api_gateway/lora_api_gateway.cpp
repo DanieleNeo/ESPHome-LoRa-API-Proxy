@@ -156,11 +156,11 @@ bool LoraApiGateway::forget_node(unsigned slot){
 bool LoraApiGateway::radio_associated(unsigned i)const{const auto &p=peers_[i];return p.association.valid&&nodes_[i].online&&p.snapshot_header.version==lora_api_wire::ASSOCIATED_VERSION;}
 bool LoraApiGateway::radio_idle()const{
   if(tx_.busy()||rx_guard_active_)return false;
-  for(const auto &p:peers_)if(p.response_pending||p.offer_pending||!p.commands.empty()||!p.command_packet.empty()||(p.assembly.bound&&!p.assembly.finished&&uint32_t(millis()-p.assembly.last)<10000u))return false;
+  for(const auto &p:peers_)if(p.response_pending||p.offer_pending||!p.commands.empty()||!p.command_packet.empty()||(p.assembly.radio_hold(millis())))return false;
   return true;
 }
 bool LoraApiGateway::can_schedule_command()const{
-  for(const auto &p:peers_)if(p.response_pending||p.offer_pending||(p.assembly.bound&&!p.assembly.finished&&uint32_t(millis()-p.assembly.last)<10000u))return false;
+  for(const auto &p:peers_)if(p.response_pending||p.offer_pending||(p.assembly.radio_hold(millis())))return false;
   return true;
 }
 // Receive path: parse, authenticate, reassemble, validate schema, publish cached state.
@@ -183,7 +183,7 @@ void LoraApiGateway::receive_packet(const std::vector<uint8_t>&packet,float rssi
   if(h.version==ASSOCIATED_VERSION){if(!peer().association.node_matches(h)||!unseal(peer().association.data,packet,h,plain))return;}
   else if(h.version!=1||selected_!=0||registered_nodes()>1||require_association_||scan_discovery_||peer().association.valid||!unseal(radio_key_,packet,h,plain))return;
   // Duplicate final fragment of an already accepted snapshot: repeat the identical sealed response.
-  if(control_ready_&&h.version==peer().snapshot_header.version&&h.index+1==h.count&&same_message(h,peer().snapshot_header)&&!peer().response_packet.empty()&&uint32_t(now-nodes_[selected_].last_rx)<30000u){
+  if(control_ready_&&h.version==peer().snapshot_header.version&&h.index+1==h.count&&same_message(h,peer().snapshot_header)&&!peer().response_packet.empty()&&uint32_t(now-nodes_[selected_].last_rx)<(h.count>LEGACY_CHUNKS?EXTENDED_ASSEMBLY_MS:30000u)){
     if(!peer().response_confirmed&&peer().attempts<5){peer().response_pending=true;peer().response_due=now+250;}return;
   }
   if(!peer().replay.allows(h)||!peer().assembly.accept(h,plain,now,joined))return;
@@ -193,13 +193,13 @@ void LoraApiGateway::receive_packet(const std::vector<uint8_t>&packet,float rssi
   modern=modern&&control_ready_;
   for(unsigned i=0;i<MAX_NODES;++i)if(i!=selected_&&!nodes_[i].name.empty()&&nodes_[i].name==snap.name){ESP_LOGW(TAG,"Duplicate node hostname rejected: %s",snap.name.c_str());return;}
   auto &n=nodes_[selected_];std::vector<Entity> proposed;std::set<uint32_t> keys;
-  for(const auto &f:snap.fields){Entity e;e.id=f.id;e.name=f.name;e.unit=f.unit;e.device_class=f.cls;e.key=entity_key(f.id);e.decimals=f.decimals;e.kind=f.kind;e.minimum=f.minimum;e.maximum=f.maximum;e.step=f.step;e.timeout_ms=n.timeout_ms;if(!e.key||!keys.insert(e.key).second)return;proposed.push_back(std::move(e));}
+  for(const auto &f:snap.fields){Entity e;e.id=f.id;e.name=f.name;e.unit=f.unit;e.device_class=f.cls;e.key=entity_key(f.id);e.decimals=f.decimals;e.kind=f.kind;e.minimum=f.minimum;e.maximum=f.maximum;e.step=f.step;e.icon=f.icon;e.category=f.category;e.state_class=f.state_class;e.timeout_ms=n.timeout_ms;if(!e.key||!keys.insert(e.key).second)return;proposed.push_back(std::move(e));}
   if(modern){for(const char *id:{"proxy_tx_power","proxy_tx_interval","proxy_request_snapshot","proxy_command_status","proxy_ping","proxy_command_rtt","proxy_airtime_used","proxy_airtime_limit","proxy_airtime_wait","proxy_airtime_override","proxy_lab_enable","proxy_lab_disable"})if(!keys.insert(entity_key(id)).second){ESP_LOGW(TAG,"Reserved control ID collision");return;}}
   append_link_diagnostics(proposed,keys,modern);
   if(!ensure_listener(selected_)||!peer().replay.commit(h)){ESP_LOGE(TAG,"Cannot commit snapshot replay watermark; state rejected");return;}
   // Reconnect only when the advertised entity schema changes; keep entity IDs stable.
   bool schema=n.bidirectional!=modern||n.name!=snap.name||n.friendly!=snap.friendly||n.sensors.size()!=proposed.size();
-  if(!schema)for(size_t i=0;i<proposed.size();i++){auto &a=n.sensors[i];auto &b=proposed[i];if(a.id!=b.id||a.name!=b.name||a.unit!=b.unit||a.device_class!=b.device_class||a.decimals!=b.decimals||a.diagnostic!=b.diagnostic||a.kind!=b.kind||a.minimum!=b.minimum||a.maximum!=b.maximum||a.step!=b.step){schema=true;break;}}
+  if(!schema)for(size_t i=0;i<proposed.size();i++){auto &a=n.sensors[i];auto &b=proposed[i];if(a.id!=b.id||a.name!=b.name||a.unit!=b.unit||a.device_class!=b.device_class||a.decimals!=b.decimals||a.diagnostic!=b.diagnostic||a.kind!=b.kind||a.minimum!=b.minimum||a.maximum!=b.maximum||a.step!=b.step||a.icon!=b.icon||a.category!=b.category||a.state_class!=b.state_class){schema=true;break;}}
   if(schema){clear_commands();close_node(selected_);n.bidirectional=modern;n.sensors=std::move(proposed);n.name=snap.name;n.friendly=snap.friendly;
     char compact[13],pretty[18];const auto &b=h.mac;
     std::snprintf(compact,sizeof(compact),"%02x%02x%02x%02x%02x%02x",b[0],b[1],b[2],b[3],b[4],b[5]);
@@ -294,7 +294,7 @@ void LoraApiGateway::pump_restart_announcement(uint32_t now){
 void LoraApiGateway::pump_join(uint32_t now){
  if(peer().candidate.valid&&uint32_t(now-peer().offer_created)>10000u){peer().candidate={};peer().offer_pending=false;}
  if(!peer().offer_pending||tx_.busy()||int32_t(now-peer().offer_due)<0||peer().response_pending||
-    (peer().assembly.bound&&!peer().assembly.finished&&uint32_t(now-peer().assembly.last)<10000u))return;
+    (peer().assembly.radio_hold(now)))return;
  if(!tx_.ready(radio_))return;
  if(!budget_.reserve(now,peer().offer_packet.size())){peer().offer_pending=false;return;}
  if(tx_.start(radio_,peer().offer_packet)){peer().offer_pending=false;++tx_started_;tx_kind_=TxKind::JoinOffer;tx_peer_=selected_;finish_tx();}
@@ -605,7 +605,7 @@ void LoraApiGateway::pump_command(uint32_t now){
   if(tx_.busy())return;
   // ACKs and an active fragmented uplink have priority. SX1262 is half duplex.
   if(peer().response_pending||(!peer().response_packet.empty()&&!peer().response_confirmed&&int32_t(now-peer().response_due)<0)||
-     (peer().assembly.bound&&!peer().assembly.finished&&uint32_t(now-peer().assembly.last)<10000u))return;
+     (peer().assembly.radio_hold(now)))return;
   if(peer().command_packet.empty()){
     while(!peer().commands.empty()&&uint32_t(now-peer().commands.front().at)>30000u){peer().commands.pop_front();n.status("Command expired");}
     if(peer().commands.empty())return;
@@ -625,7 +625,7 @@ void LoraApiGateway::pump_command(uint32_t now){
   ++peer().command_attempts;n.status("Awaiting immediate confirmation");
   ++tx_started_;tx_kind_=TxKind::Command;tx_peer_=selected_;tx_seq_=peer().command_header.seq;finish_tx();
 }
-void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.6.0-alpha3: virtual TCP %u, dynamic registry (up to 8 nodes), mDNS %s; duty budget %u ms/h",base_port_,mdns_discovery_?"enabled":"disabled",unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime and snapshot watermark",lora_api_wire::RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s; strict association %s",discovery_enabled_?"enabled":"disabled",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str(),(require_association_||scan_discovery_)?"yes":"no");}
+void LoraApiGateway::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Proxy 0.6.0-alpha5: virtual TCP %u, dynamic registry (up to 8 nodes), mDNS %s; duty budget %u ms/h",base_port_,mdns_discovery_?"enabled":"disabled",unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime and snapshot watermark",lora_api_wire::RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s; strict association %s",discovery_enabled_?"enabled":"disabled",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str(),(require_association_||scan_discovery_)?"yes":"no");}
 void LoraApiGateway::close_node(unsigned node){for(auto &c:clients_)if(c->index==node)c->dead=true;}
 // Cooperative ESPHome loop: LAN clients, then radio scheduling and dirty-state fan-out.
 // Native async is used when available; the legacy driver still blocks during airtime.

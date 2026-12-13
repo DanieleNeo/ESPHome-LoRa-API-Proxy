@@ -46,11 +46,14 @@ class LoraApiNode : public Component {
   void set_key_byte(unsigned i,uint8_t v){if(i<key_.size())key_[i]=v;}
   void set_auto_discovery(bool enabled){auto_discovery_=enabled;}
   void set_nmea_fix_guard(bool enabled){nmea_fix_guard_=enabled;}
+  void set_event_updates(bool enabled,uint32_t minimum_seconds){event_updates_=enabled;event_min_ms_=minimum_seconds*1000u;}
+  void add_event_entity(const std::string &id){event_ids_.push_back(id);}
   void exclude_sensor(sensor::Sensor *s){excluded_.push_back(s);}
   void exclude_entity(const std::string &id){excluded_ids_.push_back(id);}
+  void set_extended_catalog(bool v){snapshot_.extended=v;}
   void export_actuator(const std::string &id){actuator_ids_.push_back(id);}
  #ifdef USE_SENSOR
-  void add_sensor(sensor::Sensor *s,const std::string &id,const std::string &name,const std::string &unit,const std::string &cls,unsigned decimals){sources_.push_back([s](lora_api_wire::Field &f){f.value=s->has_state()?s->state:NAN;});snapshot_.fields.push_back({id,name,unit,cls,uint8_t(decimals),NAN});}
+  void add_sensor(sensor::Sensor *s,const std::string &id,const std::string &name,const std::string &unit,const std::string &cls,unsigned decimals){sources_.push_back([s](lora_api_wire::Field &f){f.value=s->has_state()?s->state:NAN;});snapshot_.fields.push_back({id,name,unit,cls,uint8_t(decimals),NAN});if(snapshot_.extended){auto &f=snapshot_.fields.back();std::array<char,MAX_ICON_LENGTH> icon{};const char *v=s->get_icon_to(icon);f.icon=v?v:"";f.category=uint8_t(s->get_entity_category());f.state_class=uint8_t(s->get_state_class());}}
 #endif
   void receive_packet(const std::vector<uint8_t>&packet,float rssi,float snr);
   // ByteView in newer ESPHome is borrowed; copy before entering the common decoder.
@@ -60,6 +63,13 @@ class LoraApiNode : public Component {
   void setup() override;void loop() override;void dump_config() override;
  protected:
   bool prepare_catalog();
+ size_t catalog_max_parts_=0;
+  void read_field(size_t i,lora_api_wire::Field &f,uint32_t now);
+  bool changed_event(uint32_t now);
+  bool event_updates_=true;
+  uint32_t event_min_ms_=10000,last_snapshot_start_=0,last_event_poll_=0;
+  std::vector<std::string> event_ids_;
+  std::vector<size_t> event_indices_;
   bool auto_discovery_=false,nmea_fix_guard_=true;
   std::vector<sensor::Sensor*> excluded_;std::vector<std::string> excluded_ids_,actuator_ids_;
   std::map<std::string,std::function<bool(float)>> actuators_;

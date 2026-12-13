@@ -7,7 +7,7 @@ namespace esphome::lora_gateway_survey::site_survey {
 inline bool nonzero(const uint8_t *p,size_t n){for(size_t i=0;i<n;++i)if(p[i])return true;return false;}
 inline bool all_ff(const uint8_t *p,size_t n){for(size_t i=0;i<n;++i)if(p[i]!=255)return false;return true;}
 inline bool proxy_header(const uint8_t *p,size_t n,size_t len){
- return n>=18&&len>34&&len<=194&&p[0]==0x4c&&p[1]>=1&&p[1]<=4&&nonzero(p+8,4)&&nonzero(p+12,4)&&p[17]>=1&&p[17]<=4&&p[16]<p[17]&&(p[16]+1==p[17]||len==194);
+ return n>=18&&len>34&&len<=194&&p[0]==0x4c&&p[1]>=1&&p[1]<=4&&nonzero(p+8,4)&&nonzero(p+12,4)&&p[17]>=1&&p[17]<=(p[1]==2||p[1]==3?1:8)&&p[16]<p[17]&&(p[16]+1==p[17]||len==194);
 }
 inline bool meshtastic_header(const uint8_t *p,size_t n,size_t len){
  if(n<16||len<=16||len>255||!nonzero(p,4)||!nonzero(p+4,4)||all_ff(p+4,4)||!nonzero(p+8,4))return false;
