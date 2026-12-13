@@ -1,3 +1,10 @@
+# 0.6.0-alpha6 — Delta state transport
+
+- Authenticated `00 FD` sparse event updates with 32-bit bitmap, exact acknowledged base sequence and schema fingerprint; full refresh and descriptor recovery retained.
+- Gateway reconstructs full state before committing replay watermark; unchanged state availability refreshed, malformed or orphan delta rejected.
+- Optional `delta_updates` (default true); legacy catalog disables deltas. Gateway-first upgrade, no required YAML or NVS changes.
+- See `docs/delta-state-060-alpha6.md` and `tests/host-results.txt` for scope and qualification.
+
 # 0.6.0-alpha5 — Extended entity capacity and metadata
 
 - Bounded extended descriptor marker `00 FE`, 32 entities, 1280 bytes and eight authenticated 160-byte fragments; unchanged physical frame size. Legacy `00 FF` typed and numeric descriptors remain decodable with their original limits.

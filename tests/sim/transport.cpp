@@ -1,3 +1,4 @@
+#include "../../components/lora_api_wire/delta.h"
 // Exercise the real gateway and node C++ implementations with fake hardware,
 // deterministic clock/packet loss, simulated NVS, and real AES-GCM/HMAC via OpenSSL.
 // This does NOT validate the ESP-IDF or ESPHome SX126x driver or actual RF timing.
@@ -33,6 +34,8 @@ static unsigned settings_writes=0,handle_seq=0;
 static unsigned descriptor_count=0,command_tx=0,drop_receipts=0;
 static bool drop_all_receipts=false;
 static bool drop_extended_part_once=false;
+static unsigned delta_frames=0,compact_frames=0,drop_delta_ack=0;
+static uint32_t delta_sequence=0;
 static uint32_t drop_snapshot_frequency=0,drop_ack_frequency=0,expect_gateway_frequency=0;
 static Operation last_op=Operation::None;static bool lose_commit_receipt=false;
 static Operation drop_multi_op=Operation::None;static int drop_multi_slot=-1;static bool drop_multi_receipt=false;
@@ -92,6 +95,7 @@ class Gateway : public lora_api_gateway::LoraApiGateway {
   int slot(const Mac &m)const{return find_peer(m);}
   void power_at(unsigned i,int v){p::Bytes b;p::fixed_field(b,1,state(i).power.key);p::float_field(b,2,v);queue_command({51,b},i);}
   const Association &session()const{return peers_[0].association;}
+  void clear_baseline(){peers_[0].descriptor={};}
   void power(int v){p::Bytes b;p::fixed_field(b,1,state().power.key);p::float_field(b,2,v);queue_command({51,b});}
   void interval(int v){p::Bytes b;p::fixed_field(b,1,state().interval.key);p::float_field(b,2,v);queue_command({51,b});}
   void ping(){p::Bytes b;p::fixed_field(b,1,p::entity_key("proxy_ping"));queue_command({62,b});}
@@ -115,6 +119,7 @@ class Node : public lora_api_node::LoraApiNode {
   int power()const{return power_;}
   unsigned interval()const{return interval_;}
   uint32_t sequence()const{return seq_;}
+  uint32_t periodic_due()const{return next_snapshot_;}
   void deny_airtime(){budget_.limit_ms=0;}
 };
 static void step(Gateway &g,Node &n,sx126x::SX126x &gr,sx126x::SX126x &nr,uint32_t duration,const Key &key){
@@ -136,13 +141,13 @@ static void step(Gateway &g,Node &n,sx126x::SX126x &gr,sx126x::SX126x &nr,uint32
      if(unseal(dk,f.packet,h,raw)&&decode_join(raw,j)&&j.kind==JoinKind::Restart){last_restart=f.packet;++restart_count;n.receive_packet(f.packet,-93,9);continue;}
      ++join_offers;if(old_offer.empty())old_offer=f.packet;if(drop_join_offer){--drop_join_offer;continue;}n.receive_packet(f.packet,-93,9);continue;}
     if(g.session().valid)k=g.session().down;else assert(control_key(key,h.mac,true,k));
-    assert(unseal(k,f.packet,h,b)&&decode_control(b,c));if(c.sequence==0){++command_tx;last_command=f.packet;last_op=c.op;if(c.op==Operation::ChannelVerify&&drop_ack_frequency==f.frequency)continue;}else if(drop_ack_frequency==f.frequency)continue;n.receive_packet(f.packet,-93,9);}
+    assert(unseal(k,f.packet,h,b)&&decode_control(b,c));if(c.sequence==0){++command_tx;last_command=f.packet;last_op=c.op;if(c.op==Operation::ChannelVerify&&drop_ack_frequency==f.frequency)continue;}else if(drop_ack_frequency==f.frequency)continue;else if(drop_delta_ack&&c.sequence==delta_sequence){--drop_delta_ack;continue;}n.receive_packet(f.packet,-93,9);}
    else if(f.source==&nr){
     if(h.version==DISCOVERY_VERSION){Key k;Bytes b;JoinMessage j;assert(discovery_key(key,h.mac,false,k));
      if(unseal(k,f.packet,h,b)&&decode_join(b,j)&&j.kind==JoinKind::Request){++join_requests;if(old_request.empty())old_request=f.packet;}
      else{++join_confirms;if(old_confirm.empty())old_confirm=f.packet;if(drop_join_confirm){--drop_join_confirm;continue;}}
      g.receive_packet(f.packet,-91,10);continue;}
-    if(h.version==ASSOCIATED_VERSION){if(drop_snapshot_frequency==f.frequency)continue;if(drop_extended_part_once&&h.count>4&&h.index==2){drop_extended_part_once=false;continue;}++descriptor_count;if(associated_snapshot.empty())associated_snapshot=f.packet;g.receive_packet(f.packet,-91,10);continue;}
+    if(h.version==ASSOCIATED_VERSION){if(drop_snapshot_frequency==f.frequency)continue;if(drop_extended_part_once&&h.count>4&&h.index==2){drop_extended_part_once=false;continue;}++descriptor_count;if(h.count==1&&g.session().valid){Bytes raw;Header check=h;if(unseal(g.session().data,f.packet,check,raw)){if(is_delta(raw)){++delta_frames;delta_sequence=h.seq;}else if(is_compact(raw))++compact_frames;}}if(associated_snapshot.empty())associated_snapshot=f.packet;g.receive_packet(f.packet,-91,10);continue;}
     if(h.version==1){++descriptor_count;if(first_full_snapshot.empty()&&h.count==1){Bytes raw;Header check;assert(unseal(key,f.packet,check,raw));if(!is_compact(raw))first_full_snapshot=f.packet;}}else if(h.version==CONTROL_VERSION&&((lose_commit_receipt&&last_op==Operation::ChannelCommit)||(drop_snapshot_frequency==f.frequency&&last_op==Operation::ChannelVerify))){
      Header sent;Receipt rr;Bytes rb;if(parse_header(last_command,sent)&&g.session().valid&&unseal(g.session().up,f.packet,h,rb)&&decode_receipt(rb,rr)&&rr.sequence==sent.seq)continue;
     }else if(drop_all_receipts||drop_receipts){if(drop_receipts)--drop_receipts;continue;}g.receive_packet(f.packet,-91,10);}
@@ -706,6 +711,23 @@ static void test_event_updates(const Key &key){
  Node bad;bad.set_auto_discovery(true);bad.add_event_entity("not_exported");assert(!bad.prepare());
  App.sensors.clear();App.binary_sensors.clear();App.text_sensors.clear();App.switches.clear();App.numbers.clear();air.clear();std::cout<<"PASS: event snapshots, coalescing, rate limit, numeric opt-in and precision, text opt-in, invalid states, disable, airtime deferral and unknown ID rejection\n";
 }
+static void test_delta_updates(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};drop_receipts=0;drop_all_receipts=false;
+ std::array<sensor::Sensor,12> sensors;for(unsigned i=0;i<sensors.size();++i){auto &e=sensors[i];e.object_id="s"+std::to_string(i);e.name=e.object_id;e.state=float(i);App.sensors.push_back(&e);}
+ binary_sensor::BinarySensor door;door.object_id="door";door.name="Door";App.binary_sensors={&door};
+ sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");Node n;n.set_extended_catalog(true);n.init_auto(&nr,key);assert(!n.is_failed());
+ step(g,n,gr,nr,25000,key);assert(n.associated());auto &fields=g.state().sensors;assert(fields.size()==17&&fields[0].id=="door");
+ auto d=delta_frames;auto seq=n.sequence();const auto deadline=n.periodic_due();door.state=true;step(g,n,gr,nr,6000,key);assert(delta_frames==d+1&&n.sequence()==seq+1&&fields[0].value==1&&fields[1].value==0&&n.periodic_due()==deadline);
+ d=delta_frames;drop_delta_ack=1;door.state=false;sensors[0].state=77;step(g,n,gr,nr,27000,key);assert(!drop_delta_ack&&delta_frames>=d+1&&fields[0].value==0&&fields[1].value==77);
+ d=delta_frames;door.state=true;step(g,n,gr,nr,14000,key);assert(delta_frames==d+1&&fields[0].value==1&&fields[1].value==77&&n.periodic_due()==deadline);
+ // A real scheduled all-state refresh follows even after early updates.
+ auto periodic=compact_frames;step(g,n,gr,nr,deadline-clock_ms+6000,key);assert(compact_frames==periodic+1);
+ auto full=compact_frames;n.force_snapshot();step(g,n,gr,nr,6000,key);assert(compact_frames==full+1);
+ n.set_delta_updates(false);d=delta_frames;full=compact_frames;door.state=false;step(g,n,gr,nr,16000,key);assert(delta_frames==d&&compact_frames==full+1&&fields[0].value==0);
+ n.set_delta_updates(true);g.clear_baseline();door.state=true;d=delta_frames;step(g,n,gr,nr,12000,key);assert(delta_frames>d&&g.state().sensors[0].value==0);
+ step(g,n,gr,nr,120000,key);assert(n.associated()&&g.radio_associated()&&g.state().sensors[0].value==1);
+ App.sensors.clear();App.binary_sensors.clear();air.clear();std::cout<<"PASS: associated delta chain, lost ACK, unchanged state preservation, periodic full refresh, compatibility switch and orphan delta rejection/reassociation\n";
+}
 static void test_wide_phy(const Key &key){
  nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};
  sensor::Sensor temp;temp.state=20;sx126x::SX126x gr,nr;Gateway g;Node n;g.set_policy(14,3600000,2);g.add_lab_channel(868300);g.add_lab_channel(865000);g.init(&gr,key,1);g.set_discovery(true,true,"home");n.add_lab_channel(868300);n.add_lab_channel(865000);n.init(&nr,key,&temp,true,"home","tracker",true);n.set_policy(14,3600000,10,22,2);
@@ -917,7 +939,7 @@ int main(){
  test_multi_restart_hint(key,false);test_multi_restart_hint(key,true);
  test_multi(key,false);test_multi(key,true);test_phy_migration(key);test_scan_profiles(key);
  test_transaction_restart(key,false,false);test_transaction_restart(key,false,true);test_transaction_restart(key,true,false);test_transaction_restart(key,true,true);
- test_auto_catalog(key);test_typed_catalog(key);test_lab_channels(key);test_actuators(key);test_extended_catalog(key);test_event_updates(key);test_wide_phy(key);
+ test_auto_catalog(key);test_typed_catalog(key);test_lab_channels(key);test_actuators(key);test_extended_catalog(key);test_event_updates(key);test_delta_updates(key);test_wide_phy(key);
  std::cout<<"PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection\n";
  std::cout<<"PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend "<<RadioTx::mode()<<"\n";
 }

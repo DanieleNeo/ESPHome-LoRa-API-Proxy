@@ -50,6 +50,7 @@ class LoraApiNode : public Component {
   void add_event_entity(const std::string &id){event_ids_.push_back(id);}
   void exclude_sensor(sensor::Sensor *s){excluded_.push_back(s);}
   void exclude_entity(const std::string &id){excluded_ids_.push_back(id);}
+  void set_delta_updates(bool v){delta_updates_=v;}
   void set_extended_catalog(bool v){snapshot_.extended=v;}
   void export_actuator(const std::string &id){actuator_ids_.push_back(id);}
  #ifdef USE_SENSOR
@@ -66,7 +67,8 @@ class LoraApiNode : public Component {
  size_t catalog_max_parts_=0;
   void read_field(size_t i,lora_api_wire::Field &f,uint32_t now);
   bool changed_event(uint32_t now);
-  bool event_updates_=true;
+  bool event_updates_=true,delta_updates_=true;
+  uint32_t acked_seq_=0;
   uint32_t event_min_ms_=10000,last_snapshot_start_=0,last_event_poll_=0;
   std::vector<std::string> event_ids_;
   std::vector<size_t> event_indices_;

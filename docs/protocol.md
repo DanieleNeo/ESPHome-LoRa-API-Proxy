@@ -70,3 +70,7 @@ See [authorized actuators and extended PHY](actuator-entities-060-alpha3.md) for
 ## Alpha4 and alpha5 extensions
 
 Alpha4 adds change-triggered snapshots without a new wire encoding. Alpha5 adds the `00 FE` extended descriptor (see [extended catalog](extended-catalog-060-alpha5.md)), preserves the old `00 FF` typed and numeric codecs and raises the data-frame fragment count to eight. Control and discovery remain single-fragment. The GCM header, key derivation, nonce, authentication, compact update layout and NVS records are unchanged. The gateway must be upgraded before sending extended descriptors.
+
+## Alpha6 delta extension
+
+`00 FD` (authenticated associated data only) encodes the catalog fingerprint, previous acknowledged state sequence, 32-bit field bitmap and typed values in index order. See [delta format and recovery](delta-state-060-alpha6.md). Full descriptor and compact all-values encoding remain unchanged. The gateway checks exact baseline before state mutation and retains the reconstructed complete state.

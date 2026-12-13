@@ -1,6 +1,6 @@
 # Git distribution 0.3.0
 
-> Current release: [0.6.0-alpha5](extended-catalog-060-alpha5.md).
+> Current release: [0.6.0-alpha6](delta-state-060-alpha6.md).
 
 > Upgrade the gateway first, then the nodes; preserve NVS, secrets and the operating PHY.
 

@@ -1,4 +1,6 @@
-# ESPHome LoRa API Proxy — 0.6.0-alpha5
+# ESPHome LoRa API Proxy — 0.6.0-alpha6
+
+0.6.0-alpha6 adds authenticated sparse state deltas for eligible event updates, tied to the last acknowledged snapshot and schema. Periodic all-state refresh and full descriptor recovery remain; a delta is used only if smaller. Upgrade gateway first, then nodes. Optional `delta_updates: false` selects alpha5-compatible behavior. See [delta state transport](docs/delta-state-060-alpha6.md).
 
 0.6.0-alpha5 doubles the bounded catalog to 32 entities, 1280 bytes and eight fragments. The new descriptor preserves native ESPHome icons, entity categories and numeric state classes, including cumulative energy metadata. The updated gateway reads alpha4 descriptors unchanged; `extended_catalog: false` on a node selects the former 16/640 format. Update gateway first. The RF policy, keys, NVS and physical packet size remain unchanged. See [extended entity capacity and metadata](docs/extended-catalog-060-alpha5.md).
 

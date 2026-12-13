@@ -1,3 +1,4 @@
+#include "esphome/components/lora_api_wire/delta.h"
 #include "lora_api_node.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/application.h"
@@ -143,7 +144,7 @@ void LoraApiNode::setup(){
  nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READONLY,&h)==ESP_OK){uint32_t val=0;if(nvs_get_u32(h,"settings",&val)==ESP_OK){int32_t p=int32_t(val&255)-3;uint32_t t=val>>8;if(valid_operation(Operation::Power,p)&&p<=max_power_&&t>=MIN_INTERVAL&&t<=MAX_INTERVAL){power_=int8_t(p);interval_=t;}}nvs_close(h);}
  radio_->set_rx_start(true);radio_->set_pa_power(power_);radio_->configure();
  if(radio_->is_failed()){mark_failed();return;}
- next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.6.0-alpha5 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
+ next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.6.0-alpha6 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
 }
 // Store interval and power together in one committed NVS value to avoid partially saved settings.
 bool LoraApiNode::save_settings(int8_t power,uint32_t interval){nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READWRITE,&h)!=ESP_OK)return false;auto e=nvs_set_u32(h,"settings",(interval<<8)|uint32_t(int(power)+3));if(e==ESP_OK)e=nvs_commit(h);nvs_close(h);return e==ESP_OK;}
@@ -176,7 +177,7 @@ void LoraApiNode::receive_packet(const std::vector<uint8_t>&packet,float rssi,fl
  auto decision=response_guard_.check(h,c,mac_,boot_,seq_);
  if(decision==SessionGuard::Decision::Reject){if(trial)ESP_LOGW(TAG,"Trial RX rejected: sequence/target guard");return;}
  if(decision==SessionGuard::Decision::Duplicate){if(!cached.empty()){pending=true;due=millis()+250;}return;}
- if(!immediate){if(!migration_token_)last_verified_phy_=active_phy_;if(channel_trial_&&!migration_token_){channel_trial_=false;ESP_LOGI(TAG,"Operating channel verified: %u kHz",unsigned(active_channel_));}waiting_=false;force_full_=false;if(discovery_enabled_&&!join_verified_){join_verified_=true;ESP_LOGI(TAG,"LoRa network %s associated; first snapshot ACK verified",network_.c_str());}}uint8_t status=0;uint32_t now=millis();
+ if(!immediate){if(!migration_token_)last_verified_phy_=active_phy_;if(channel_trial_&&!migration_token_){channel_trial_=false;ESP_LOGI(TAG,"Operating channel verified: %u kHz",unsigned(active_channel_));}waiting_=false;force_full_=false;acked_seq_=seq_;if(discovery_enabled_&&!join_verified_){join_verified_=true;ESP_LOGI(TAG,"LoRa network %s associated; first snapshot ACK verified",network_.c_str());}}uint8_t status=0;uint32_t now=millis();
  // Enforce local policy even if a trusted gateway requests more power than allowed.
  if(c.op==Operation::Power){int8_t p=int8_t(c.value);if(p>max_power_||(p!=power_&&!radio_idle(radio_)))status=1;else if(p!=power_&&!save_settings(p,interval_))status=1;else if(p!=power_){radio_->set_pa_power(p);radio_->configure();if(radio_->is_failed()){status=1;save_settings(power_,interval_);}else power_=p;}}
  else if(c.op==Operation::Interval){uint32_t t=uint32_t(c.value);if(t!=interval_&&!save_settings(power_,t))status=1;else{interval_=t;next_snapshot_=now+interval_*1000u;}}
@@ -228,7 +229,7 @@ void LoraApiNode::restart_discovery(uint32_t now){
  migration_token_=0;migration_committed_=migration_verified_=false;join_handoff_=0;
  association_={};response_guard_={};join_verified_=false;join_state_=JoinState::Search;join_packet_.clear();
  sending_=waiting_=receipt_pending_=command_receipt_pending_=false;
- receipt_packet_.clear();command_receipt_.clear();force_full_=true;
+ receipt_packet_.clear();command_receipt_.clear();force_full_=true;acked_seq_=0;
  join_due_=now+1000+retry_jitter(mac_,boot_,control_seq_,0);
  ESP_LOGI(TAG,"Searching LoRa network %s; mode %s, current %u kHz",network_.c_str(),scan_discovery_?"SCAN":"RENDEZVOUS",unsigned(active_channel_));
 }
@@ -373,12 +374,22 @@ void LoraApiNode::loop(){
    ESP_LOGW(TAG,"Trial ACK absent; radio reconfigured on %u kHz",unsigned(active_channel_));
   }
   part_=0;sending_=true;next_part_=now+retry_jitter(mac_,boot_,seq_,retry_);ESP_LOGW(TAG,"Snapshot %u ACK timeout; retry %u",unsigned(seq_),retry_);}else {ESP_LOGW(TAG,"Snapshot %u unacknowledged; next transmission includes descriptor",unsigned(seq_));force_full_=true;next_snapshot_=now+15000;if(discovery_enabled_){restart_discovery(now);return;}}}
- if(!sending_&&!waiting_&&!receipt_pending_&&!command_receipt_pending_&&(int32_t(now-next_snapshot_)>=0||changed_event(now))){
-  next_snapshot_=now+interval_*1000u;last_snapshot_start_=now;if(seq_==UINT32_MAX){mark_failed();return;}++seq_;retry_=0;receipt_packet_.clear();
+ const bool periodic=int32_t(now-next_snapshot_)>=0;
+ if(!sending_&&!waiting_&&!receipt_pending_&&!command_receipt_pending_&&(periodic||changed_event(now))){
+  const bool delta_mode=delta_updates_&&snapshot_.extended&&discovery_enabled_&&join_verified_;
+  const bool may_delta=delta_mode&&!periodic&&!force_full_&&acked_seq_&&acked_seq_==seq_;
+  // Keep the periodic all-state refresh independent of early delta traffic.
+  // Preserve the legacy cadence when delta is disabled.
+  if(periodic||!delta_mode||force_full_)next_snapshot_=now+interval_*1000u;
+  Snapshot base;if(may_delta)base=snapshot_;
+  last_snapshot_start_=now;if(seq_==UINT32_MAX){mark_failed();return;}++seq_;retry_=0;receipt_packet_.clear();
   // Read ESPHome states once and freeze the payload for all retransmissions.
   for(size_t i=0;i<sources_.size();i++)read_field(i,snapshot_.fields[i],now);
-  // Full descriptors bootstrap or repair the gateway cache; compact frames reuse its schema.
-  if(!(force_full_||seq_%10==1?encode_modern(snapshot_,payload_):encode_values(snapshot_,payload_))){force_full_=true;ESP_LOGE(TAG,"Snapshot too large or invalid");return;}
+  const bool descriptor=force_full_||seq_%10==1;
+  if(!(descriptor?encode_modern(snapshot_,payload_):encode_values(snapshot_,payload_))){force_full_=true;ESP_LOGE(TAG,"Snapshot too large or invalid");return;}
+  if(may_delta&&!descriptor){Bytes delta;uint32_t mask=0;if(encode_delta(base,snapshot_,acked_seq_,delta,mask)&&delta.size()<payload_.size()){
+    ESP_LOGD(TAG,"DELTA_TX seq=%u base=%u mask=%08x bytes=%u full=%u",unsigned(seq_),unsigned(acked_seq_),unsigned(mask),unsigned(delta.size()),unsigned(payload_.size()));payload_=std::move(delta);
+  }}
   part_=0;count_=(payload_.size()+CHUNK-1)/CHUNK;sending_=true;next_part_=now;
  }
  if(!sending_||int32_t(now-next_part_)<0)return;
@@ -393,8 +404,8 @@ void LoraApiNode::loop(){
  size_t off=part_*CHUNK,len=std::min(CHUNK,payload_.size()-off);Header h{mac_,boot_,seq_,uint8_t(part_),uint8_t(count_)};Bytes packet;
  if(discovery_enabled_)h.version=ASSOCIATED_VERSION;
  if(!seal(discovery_enabled_?association_.data:key_,h,payload_.data()+off,len,packet)){ESP_LOGE(TAG,"Encryption failed");sending_=false;force_full_=true;return;}
- if(!budget_.reserve(now,packet.size(),!discovery_enabled_||join_verified_)){ESP_LOGW(TAG,"Snapshot deferred: telemetry airtime limit or NVS unavailable");sending_=false;force_full_=true;return;}
+ if(!budget_.reserve(now,packet.size(),!discovery_enabled_||join_verified_)){ESP_LOGW(TAG,"Snapshot deferred: telemetry airtime limit or NVS unavailable");sending_=false;force_full_=true;next_snapshot_=now+interval_*1000u;return;}
  if(tx_.start(radio_,packet)){tx_kind_=TxKind::Snapshot;finish_tx();}else next_part_=now+100;
 }
-void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.6.0-alpha5: %s (%u entities), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s",discovery_enabled_?"enabled":"legacy",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str());}
+void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.6.0-alpha6: %s (%u entities), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s",discovery_enabled_?"enabled":"legacy",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str());}
 }
