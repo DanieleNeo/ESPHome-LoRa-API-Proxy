@@ -27,7 +27,8 @@
 - 0.5.3: bounded one-shot Site Survey in the same exclusive Monitor ownership model, returning automatically to Operational; passive network survey and protocol detection for LoRa API Proxy, Meshtastic and MeshCore; see [site survey roadmap](site-survey-roadmap.md).
 - 0.6.0-alpha1: automatic discovery of public numeric ESPHome sensors, legacy descriptor compatibility, optional exclusion and explicit GNSS guard. Host qualification passed; user reported operation OK. See [alpha1](automatic-entities-060-alpha1.md).
 - 0.6.0-alpha2: typed binary/text sensors, native API entities, extended LABORATORY channel plan and compatible legacy numeric frames. Host qualification passed; target/RF qualification pending. See [alpha2](typed-entities-060-alpha2.md).
-- 0.6.x next: typed writable entities (switches, numbers, buttons) only with explicit authorization and confirmed command results. Extend descriptor capacity and metadata with versioned compatibility.
+- 0.6.0-alpha3: opt-in native Switch, Number, Button with authenticated catalog-bound commands; expanded SF6–12 and ten bandwidths under bounded frame time. Host qualification passed; target/RF qualification pending. See [alpha3](actuator-entities-060-alpha3.md).
+- 0.6.x next: extend descriptor capacity and metadata with versioned compatibility; event-driven state updates and additional writable types.
 - 0.7.0: distributed site survey and channel recommendations, multi-node scaling and qualification, per-node credentials, airtime budget, adaptive power and more efficient metadata/state updates.
 - 0.8.x / after reliable bidirectional transport: radio firmware transfer with resumable chunks, signature verification, inactive OTA partition, rollback and power/airtime safeguards. Prototype a native OTA ingress separately; never pretend the remote flash succeeded before confirmation.
 - 1.0.0: end-to-end stability and deployment qualification.

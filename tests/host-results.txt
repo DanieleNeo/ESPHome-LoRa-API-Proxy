@@ -1,4 +1,4 @@
-0.6.0-alpha2 — host qualification (simulated radio and native registry)
+0.6.0-alpha3 — host qualification (simulated radio and native registry)
 No target ESPHome build or physical RF validation performed.
 
 --- host ---
@@ -12,6 +12,8 @@ PASS: optimized LUT statistics match reference within one half-dB code over 1000
 PASS: passive survey plan, PLL conversion, linear-power mean, peak, floor, occupancy and bounded chunk framing
 PASS: exhaustive laboratory PHY/token round trips, local allowlist, legacy code compatibility, nominal bandwidth edges (163200 profiles)
 PASS: typed descriptors/compact frames, UTF-8/length bounds, malformed packets, missing versus empty text, native binary/text API messages and expiration
+PASS: expanded PHY exhaustive round trips; 857577 admitted, 694377 new codes; all ten BWs and SF6-12 represented, 3.5s bound, band limits and canonical signed transaction IDs
+PASS: typed switch/button/number descriptors, stateless button, number traits and compact states, authenticated command extension and strict native command parser
 
 --- legacy ---
 PASS: expired idle airtime checkpoint; failed write retains safe debt; reboot after expiry
@@ -47,6 +49,8 @@ PASS: SCAN new peers on operating channel and gateway reboot after durable migra
 PASS: automatic catalog, native metadata, deterministic ordering, exclusions, unchanged wire/gateway, compact values, GNSS opt-in and fail-closed descriptor validation
 PASS: end-to-end typed automatic discovery, exclusions, compact binary/text values, missing state and oversized text isolation
 PASS: laboratory migration rejection/commit, persisted extended PHY, restart rendezvous, return to bootstrap and lab-only bandwidth at 869.525 MHz
+PASS: native switch/number states, actuator dispatch, invalid step, dropped receipt and duplicate button command, explicit export allowlist
+PASS: extended narrow bandwidth/SF12 wide-band migrations, persisted codes, excessive airtime rejected and bootstrap restored
 PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend legacy synchronous
 
@@ -78,54 +82,10 @@ PASS: SCAN new peers on operating channel and gateway reboot after durable migra
 PASS: automatic catalog, native metadata, deterministic ordering, exclusions, unchanged wire/gateway, compact values, GNSS opt-in and fail-closed descriptor validation
 PASS: end-to-end typed automatic discovery, exclusions, compact binary/text values, missing state and oversized text isolation
 PASS: laboratory migration rejection/commit, persisted extended PHY, restart rendezvous, return to bootstrap and lab-only bandwidth at 869.525 MHz
+PASS: native switch/number states, actuator dispatch, invalid step, dropped receipt and duplicate button command, explicit export allowlist
+PASS: extended narrow bandwidth/SF12 wide-band migrations, persisted codes, excessive airtime rejected and bootstrap restored
 PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend native async
 
---- policy ---
-PASS: EU868 ERP/duty policy, explicit authorized/lab caps, hardware ceiling and laboratory-only opt-in
-PASS: channel allowlists, bootstrap requirement and Python/C++ channel-plan parity
-PASS: finite SCAN modulation catalog, bootstrap preset and subset validation
-PASS: Python/C++ SCAN preset parity
-
---- extra ---
-=== check_distribution ===
-PASS: proxy standalone remote/local equivalence, secrets, unchanged radio and hardware settings
-PASS: tracker standalone remote/local equivalence, secrets, unchanged radio and hardware settings
-PASS: no required packages; legacy package files still available
-PASS: standalone RX-only survey YAML remote/local parity, exclusive radio ownership, 141 bins and six chunks
-PASS: shared survey example uses identical gateway configuration, Wi-Fi/API/OTA and existing radio pins; no second SPI owner
-=== test_airtime_portability ===
-PASS: actual durable checkpoint expression, unsigned int and unsigned long, rounding and cap boundaries (host type model)
-=== run_survey_driver ===
-PASS: simulated SPI RX-only scanner, exact sweep/chunks, start/stop, forbidden TX opcode, invalid RSSI status and BUSY timeout
-=== test_rf_bench_parser ===
-End: {'reason': 'complete', 'restore_ok': '1'}
-Complete timing records: 1/28; complete traces: 1/28
-Case                        N     median ms      min ms      max ms    FPS
-LORA_BASE_RC               0/1   MISSING
-LORA_HF_RC_MS              0/1   MISSING
-LORA_HF_RC                 0/1   MISSING
-LORA_HF_XOSC               0/1   MISSING
-LORA_FAST_XOSC             0/3   MISSING
-GFSK_XOSC_1                0/3   MISSING
-GFSK_XOSC_4                0/3   MISSING
-GFSK_XOSC_8                1/3      123.456     123.456     123.456    8.10
-GFSK_XOSC_16               0/3   MISSING
-GFSK_XOSC_32               0/3   MISSING
-GFSK_SETTLE_8              0/3   MISSING
-GFSK_REF_8                 0/3   MISSING
-CSV output: /tmp/tmpncpwhip4
-FPS = acquisition only, not sustained HA refresh. RSSI comparisons are uncalibrated.
-PASS: RF benchmark parser separates sessions, validates coherent traces, rejects missing/mixed/bad chunks, exports CSV; synthetic data only
-PASS: coherent chunk parsing, dBm conversion, rejects missing/mixed sweeps and invalid occupancy
-PASS: authoritative session Max Hold decoding, frame coherence and peak validation
-PASS: Site Survey result validation, missing RSSI, actual visit index and relative display levels
-PASS: alpha2 structural evidence, legacy reports, custom names, slot progress, inconsistent counts rejected
-
-PASS: host node source syntax with entity macros: none
-PASS: host node source syntax with entity macros: USE_SENSOR
-PASS: host node source syntax with entity macros: USE_BINARY_SENSOR
-PASS: host node source syntax with entity macros: USE_TEXT_SENSOR
-PASS: host node source syntax with entity macros: USE_BINARY_SENSOR + USE_TEXT_SENSOR
-
-95 PASS records (including repeated backend regressions).
+--- static checks ---
+PASS: distribution YAML parity, policy and SCAN parity, airtime portability, Python component syntax

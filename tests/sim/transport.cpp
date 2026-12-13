@@ -39,7 +39,7 @@ static std::array<Operation,8> multi_last_op{};
 static Bytes last_command,first_full_snapshot,old_offer,old_confirm,old_request,associated_snapshot;
 static Bytes last_restart;static unsigned restart_count=0;
 static unsigned join_requests=0,join_offers=0,join_confirms=0,drop_join_confirm=0,drop_join_offer=0;
-static Phy radio_phy(const sx126x::SX126x &r){return {r.frequency/1000u,uint16_t(r.bw==sx126x::SX126X_BW_125000?125:250),r.sf,uint8_t(r.cr+4),uint8_t(r.preamble)};}
+static Phy radio_phy(const sx126x::SX126x &r){return {r.frequency/1000u,LORA_BW_KHZ[unsigned(r.bw)],r.sf,uint8_t(r.cr+4),uint8_t(r.preamble)};}
 struct Frame {sx126x::SX126x *source;Bytes packet;uint32_t due;uint32_t frequency;Phy phy;};
 static std::deque<Frame> air;
 uint32_t esphome::millis(){return clock_ms;}
@@ -633,6 +633,35 @@ static void test_lab_channels(const Key &key){
  assert(restarted.request_profile({869525,250,7,5,8}));step(restarted,n,gr,nr,16000,key);assert(restarted.active_channel()==869525&&nr.frequency==869525000);
  air.clear();std::cout<<"PASS: laboratory migration rejection/commit, persisted extended PHY, restart rendezvous, return to bootstrap and lab-only bandwidth at 869.525 MHz\n";
 }
+class SimSwitch:public switch_::Switch {public:unsigned calls=0;void write_state(bool v)override{state=v;valid=true;++calls;}};
+class SimButton:public button::Button {public:unsigned calls=0;void press_action()override{++calls;}};
+class SimNumber:public number::Number {public:unsigned calls=0;void control(float v)override{publish_state(v);++calls;}};
+static void test_actuators(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};drop_receipts=0;drop_all_receipts=false;
+ SimSwitch relay,hidden;relay.object_id="relay";relay.name="Relay";hidden.object_id="internal_switch";hidden.name="Internal";hidden.internal=true;
+ SimButton trigger,unlisted;trigger.object_id="trigger";trigger.name="Trigger";unlisted.object_id="unlisted";unlisted.name="Unlisted";
+ SimNumber setpoint;setpoint.object_id="setpoint";setpoint.name="Setpoint";setpoint.traits={10,30,.5f};setpoint.state=20;
+ App.switches={&relay,&hidden};App.buttons={&trigger,&unlisted};App.numbers={&setpoint};
+ sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");Node n;for(const char *id:{"relay","trigger","setpoint"})n.export_actuator(id);n.init_auto(&nr,key);assert(!n.is_failed()&&n.catalog().fields.size()==3);
+ step(g,n,gr,nr,25000,key);assert(g.radio_associated()&&n.associated());auto &fields=g.state().sensors;
+ assert(fields[0].id=="relay"&&fields[0].kind==EntityKind::Switch&&fields[1].kind==EntityKind::Number&&fields[2].kind==EntityKind::Button);
+ p::Bytes b;p::fixed_field(b,1,p::entity_key("relay"));p::uint_field(b,2,1);g.queue_command({33,b});step(g,n,gr,nr,8000,key);assert(relay.state==1&&relay.calls==1&&fields[0].value==1);
+ b.clear();p::fixed_field(b,1,p::entity_key("setpoint"));p::float_field(b,2,22.5f);g.queue_command({51,b});step(g,n,gr,nr,8000,key);assert(setpoint.calls==1&&setpoint.state==22.5f&&fields[1].value==22.5f);
+ b.clear();p::fixed_field(b,1,p::entity_key("setpoint"));p::float_field(b,2,22.6f);g.queue_command({51,b});step(g,n,gr,nr,1000,key);assert(setpoint.calls==1&&g.state().command_status=="Invalid actuator command");
+ b.clear();p::fixed_field(b,1,p::entity_key("trigger"));drop_receipts=1;g.queue_command({62,b});step(g,n,gr,nr,8000,key);assert(trigger.calls==1&&g.state().command_status.find("Accepted")==0);n.receive_packet(last_command,-91,10);step(g,n,gr,nr,2000,key);assert(trigger.calls==1);
+ b.clear();p::fixed_field(b,1,p::entity_key("unlisted"));g.queue_command({62,b});step(g,n,gr,nr,2000,key);assert(unlisted.calls==0);
+ Node bad;bad.set_auto_discovery(true);bad.export_actuator("internal_switch");assert(!bad.prepare());
+ App.switches.clear();App.buttons.clear();App.numbers.clear();air.clear();std::cout<<"PASS: native switch/number states, actuator dispatch, invalid step, dropped receipt and duplicate button command, explicit export allowlist\n";
+}
+static void test_wide_phy(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};
+ sensor::Sensor temp;temp.state=20;sx126x::SX126x gr,nr;Gateway g;Node n;g.set_policy(14,3600000,2);g.add_lab_channel(868300);g.add_lab_channel(865000);g.init(&gr,key,1);g.set_discovery(true,true,"home");n.add_lab_channel(868300);n.add_lab_channel(865000);n.init(&nr,key,&temp,true,"home","tracker",true);n.set_policy(14,3600000,10,22,2);
+ step(g,n,gr,nr,25000,key);assert(g.radio_associated());
+ const Phy narrow{865000,62.5f,8,6,12};const Phy slow{868300,500,12,5,8};
+ for(const auto &target:{narrow,slow}){assert(g.request_profile(target));step(g,n,gr,nr,45000,key);assert(!g.migrating()&&g.active_phy()==target&&radio_phy(nr)==target&&g.radio_associated());assert(nvs_values["lap_channel/preferred"]==phy_code(target));}
+ assert(!g.request_profile({868300,125,12,8,32}));assert(g.request_profile(Phy{}));step(g,n,gr,nr,45000,key);assert(!g.migrating()&&g.active_phy()==Phy{}&&radio_phy(nr)==Phy{});
+ air.clear();std::cout<<"PASS: extended narrow bandwidth/SF12 wide-band migrations, persisted codes, excessive airtime rejected and bootstrap restored\n";
+}
 int main(){
  Key key{};key.fill(42);sx126x::SX126x gr,nr;sensor::Sensor sensor;sensor.state=3.8f;Gateway g;Node n;g.init(&gr,key,1);n.init(&nr,key,&sensor);
  step(g,n,gr,nr,18000,key);assert(g.state().online&&g.state().immediate&&g.state().max_power==14&&g.state().power.value==10);
@@ -757,7 +786,7 @@ int main(){
  const auto no_op_tx=command_tx;
  const auto no_op_nvs=nvs_values;
  manager.choose_channel(9);manager.control(1,250); // Illegal occupied bandwidth at 869.525 MHz.
- assert(!channel_gateway.migrating()&&manager.status()=="Invalid proposed frequency / bandwidth");
+ assert(!channel_gateway.migrating()&&manager.status()=="Invalid PHY: nominal band, preamble or 3.5 s frame limit");
  manager.press(5);assert(!channel_gateway.migrating()&&picker.published==9&&manager.desired_bandwidth()==250);
  assert(command_tx==no_op_tx&&nvs_values==no_op_nvs);
  manager.choose_channel(4);manager.control(1,125);manager.press(5);
@@ -835,7 +864,7 @@ int main(){
  test_multi_restart_hint(key,false);test_multi_restart_hint(key,true);
  test_multi(key,false);test_multi(key,true);test_phy_migration(key);test_scan_profiles(key);
  test_transaction_restart(key,false,false);test_transaction_restart(key,false,true);test_transaction_restart(key,true,false);test_transaction_restart(key,true,true);
- test_auto_catalog(key);test_typed_catalog(key);test_lab_channels(key);
+ test_auto_catalog(key);test_typed_catalog(key);test_lab_channels(key);test_actuators(key);test_wide_phy(key);
  std::cout<<"PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection\n";
  std::cout<<"PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend "<<RadioTx::mode()<<"\n";
 }

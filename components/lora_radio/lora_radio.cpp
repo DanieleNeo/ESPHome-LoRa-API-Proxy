@@ -35,7 +35,7 @@ void LoraRadio::setup(){
   if(member_action_sensor_)member_action_sensor_->publish_state("Idle - No membership action");
   publish_controls();
 }
-void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.6.0-alpha2: %s; %s",active_profile().c_str(),status().c_str());}
+void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.6.0-alpha3: %s; %s",active_profile().c_str(),status().c_str());}
 void LoraRadio::stage(Profile p){if(!ready_)return;if(!p.valid(cap_)){error_="Invalid bootstrap profile or TX limit; change rejected";return;}desired_=p;saved_=false;error_.clear();}
 void LoraRadio::stage_frequency(float x){
  // The optional legacy Number stages the same candidate as the Select.
@@ -43,8 +43,8 @@ void LoraRadio::stage_frequency(float x){
  auto khz=uint32_t(std::lround(x*1000));
  if(lora_api_wire::channel_allowed(khz,channel_mask_)){candidate_channel_=khz;error_.clear();}
 }
-void LoraRadio::stage_bandwidth(float x){if(x==125||x==250)desired_.bandwidth_khz=uint16_t(x); }
-void LoraRadio::stage_sf(float x){if(!std::isfinite(x)||x<7||x>9||std::floor(x)!=x)return;auto p=desired_;p.sf=uint8_t(x);desired_=p;}
+void LoraRadio::stage_bandwidth(float x){const int i=lora_api_wire::bw_index(x);if(i>=0)desired_.bandwidth_khz=lora_api_wire::LORA_BW_KHZ[i];else error_="Unsupported LoRa bandwidth"; }
+void LoraRadio::stage_sf(float x){if(!std::isfinite(x)||x<6||x>12||std::floor(x)!=x)return;auto p=desired_;p.sf=uint8_t(x);desired_=p;}
 void LoraRadio::stage_cr(float x){if(!std::isfinite(x)||x<5||x>8||std::floor(x)!=x)return;auto p=desired_;p.cr=uint8_t(x);desired_=p;}
 void LoraRadio::stage_preamble(float x){if(!std::isfinite(x)||x<8||x>32||std::floor(x)!=x)return;auto p=desired_;p.preamble=uint8_t(x);desired_=p;}
 void LoraRadio::stage_power(float x){if(!std::isfinite(x)||x<-3||x>cap_||std::floor(x)!=x)return;desired_.power=int8_t(x);saved_=false;error_.clear();}
@@ -67,13 +67,13 @@ void LoraRadio::save_and_apply(){
 void LoraRadio::restore_defaults(){if(!ready_)return;stage_power(initial_power_);save_and_apply();}
 std::string LoraRadio::active_profile() const {
   if(!backend_.ready())return "Radio not ready";
-  char b[96];std::snprintf(b,sizeof(b),"%lu kHz / SF%u / BW%u / CR4/%u / P%u / %d dBm",
-    (unsigned long)(gateway_?gateway_->active_channel():active_.frequency_khz),unsigned(gateway_?gateway_->active_phy().sf:active_.sf),unsigned(gateway_?gateway_->active_phy().bw:active_.bandwidth_khz),unsigned(gateway_?gateway_->active_phy().cr:active_.cr),unsigned(gateway_?gateway_->active_phy().preamble:active_.preamble),int(active_.power));return b;
+  char b[96];std::snprintf(b,sizeof(b),"%lu kHz / SF%u / BW%.2f / CR4/%u / P%u / %d dBm",
+    (unsigned long)(gateway_?gateway_->active_channel():active_.frequency_khz),unsigned(gateway_?gateway_->active_phy().sf:active_.sf),double(gateway_?gateway_->active_phy().bw:active_.bandwidth_khz),unsigned(gateway_?gateway_->active_phy().cr:active_.cr),unsigned(gateway_?gateway_->active_phy().preamble:active_.preamble),int(active_.power));return b;
 }
 std::string LoraRadio::status() const {
   if(!error_.empty())return error_;
   if(!ready_)return "Initializing";
-  if(gateway_){if(gateway_->migrating())return "Network profile migration in progress";auto p=proposed_phy();if(!p.valid(channel_mask_))return "Invalid proposed frequency / bandwidth";if(!gateway_->profile_allowed(p))return "Profile outside configured SCAN catalog";if(p!=gateway_->active_phy())return "Network profile staged; apply network profile";}
+  if(gateway_){if(gateway_->migrating())return "Network profile migration in progress";auto p=proposed_phy();if(!p.valid(channel_mask_))return "Invalid PHY: nominal band, preamble or 3.5 s frame limit";if(!gateway_->profile_allowed(p))return "Profile outside configured SCAN catalog";if(p!=gateway_->active_phy())return "Network profile staged; apply network profile";}
   if(!saved_)return "Local TX power not saved";
   return "Active profile saved";
 }

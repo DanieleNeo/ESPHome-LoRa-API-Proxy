@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <vector>
 namespace esphome::sx126x {
-enum SX126xBw : uint8_t {SX126X_BW_125000, SX126X_BW_250000};
+enum SX126xBw : uint8_t {SX126X_BW_7810,SX126X_BW_10420,SX126X_BW_15630,SX126X_BW_20830,SX126X_BW_31250,SX126X_BW_41670,SX126X_BW_62500,SX126X_BW_125000,SX126X_BW_250000,SX126X_BW_500000};
 #if __has_include("esphome/components/sx126x/sx126x_radio.h")
 enum class SX126xError {SX126X_ERROR_NONE, SX126X_ERROR_BUSY, SX126X_ERROR_TIMEOUT};
 class SX126xTransmitListener {public: virtual void on_transmit_complete(SX126xError)=0;};

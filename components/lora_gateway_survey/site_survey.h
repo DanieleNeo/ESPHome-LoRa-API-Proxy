@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <algorithm>
+#include <cmath>
 namespace esphome::lora_gateway_survey::site_survey {
 // Candidate PHYs and non-authenticated header evidence. Explicit-header LoRa RX only.
 enum class Family : uint8_t { Generic, Proxy, Meshtastic, MeshCore };
@@ -10,8 +11,8 @@ inline const char *family_name(Family f){switch(f){case Family::Proxy:return "Pr
 struct Profile {const char *name;uint32_t khz;uint32_t bw_hz;uint8_t bw,sf,cr,preamble;uint16_t sync;Family family=Family::Generic;};
 constexpr unsigned COUNT=5, ROUNDS=2;
 constexpr uint16_t RX_DONE=0x0002, PREAMBLE=0x0004, HEADER_VALID=0x0010, HEADER_ERR=0x0020, CRC_ERR=0x0040, IRQ_MASK=0x0076;
-inline std::array<Profile,COUNT> profiles(uint32_t khz,uint16_t bw,uint8_t sf,uint8_t cr,uint8_t preamble,uint16_t sync){
- return {{{"Proxy PHY",khz,uint32_t(bw)*1000u,uint8_t(bw==250?5:4),sf,uint8_t(cr-4),preamble,sync,Family::Proxy},
+inline std::array<Profile,COUNT> profiles(uint32_t khz,float bw,uint8_t sf,uint8_t cr,uint8_t preamble,uint16_t sync){
+ return {{{"Proxy PHY",khz,uint32_t(std::lround(bw*1000.f)),uint8_t(bw==7.81f?0:bw==10.42f?8:bw==15.63f?1:bw==20.83f?9:bw==31.25f?2:bw==41.67f?10:bw==62.5f?3:bw==125?4:bw==250?5:6),sf,uint8_t(cr-4),preamble,sync,Family::Proxy},
  {"Meshtastic Long Fast candidate",869525,250000,5,11,1,16,0x24b4,Family::Meshtastic},
  {"Meshtastic Medium Slow candidate",869525,250000,5,10,1,16,0x24b4,Family::Meshtastic},
  {"Meshtastic Medium Fast candidate",869525,250000,5,9,1,16,0x24b4,Family::Meshtastic},

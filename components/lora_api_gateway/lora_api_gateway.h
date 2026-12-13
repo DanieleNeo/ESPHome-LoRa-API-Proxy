@@ -113,7 +113,7 @@ class LoraApiGateway : public Component {
   void pump_response(uint32_t now);
   void pump_command(uint32_t now);
   void clear_commands();
-  struct PendingCommand {lora_api_wire::Operation op;int32_t value;uint32_t at;};
+  struct PendingCommand {lora_api_wire::Operation op;int32_t value;uint32_t at;uint32_t schema=0;float argument=0;};
   // Stable slots are persisted by the replay store, including offline membership.
   static constexpr unsigned MAX_NODES=8;
   struct Peer {

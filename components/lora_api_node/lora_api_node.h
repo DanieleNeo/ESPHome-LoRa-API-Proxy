@@ -6,11 +6,21 @@
 namespace esphome::sensor {class Sensor;}
 #endif
 #include <functional>
+#include <map>
 #ifdef USE_BINARY_SENSOR
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #endif
 #ifdef USE_TEXT_SENSOR
 #include "esphome/components/text_sensor/text_sensor.h"
+#endif
+#ifdef USE_SWITCH
+#include "esphome/components/switch/switch.h"
+#endif
+#ifdef USE_BUTTON
+#include "esphome/components/button/button.h"
+#endif
+#ifdef USE_NUMBER
+#include "esphome/components/number/number.h"
 #endif
 #include "esphome/components/sx126x/sx126x.h"
 #include "esphome/components/lora_api_wire/crypto.h"
@@ -38,6 +48,7 @@ class LoraApiNode : public Component {
   void set_nmea_fix_guard(bool enabled){nmea_fix_guard_=enabled;}
   void exclude_sensor(sensor::Sensor *s){excluded_.push_back(s);}
   void exclude_entity(const std::string &id){excluded_ids_.push_back(id);}
+  void export_actuator(const std::string &id){actuator_ids_.push_back(id);}
  #ifdef USE_SENSOR
   void add_sensor(sensor::Sensor *s,const std::string &id,const std::string &name,const std::string &unit,const std::string &cls,unsigned decimals){sources_.push_back([s](lora_api_wire::Field &f){f.value=s->has_state()?s->state:NAN;});snapshot_.fields.push_back({id,name,unit,cls,uint8_t(decimals),NAN});}
 #endif
@@ -50,7 +61,9 @@ class LoraApiNode : public Component {
  protected:
   bool prepare_catalog();
   bool auto_discovery_=false,nmea_fix_guard_=true;
-  std::vector<sensor::Sensor*> excluded_;std::vector<std::string> excluded_ids_;
+  std::vector<sensor::Sensor*> excluded_;std::vector<std::string> excluded_ids_,actuator_ids_;
+  std::map<std::string,std::function<bool(float)>> actuators_;
+  bool execute_actuator(const lora_api_wire::Control &c);
   enum class TxKind { None, Snapshot, Receipt, CommandReceipt, JoinRequest, JoinConfirm };
   TxKind tx_kind_=TxKind::None;
   void finish_tx();

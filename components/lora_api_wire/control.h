@@ -6,22 +6,24 @@ namespace esphome::lora_api_wire {
 constexpr uint8_t CONTROL_VERSION=2;
 constexpr uint8_t MODERN_SNAPSHOT=0;  // impossible first byte for a valid v1 snapshot
 constexpr uint32_t MIN_INTERVAL=60, MAX_INTERVAL=600, DEFAULT_INTERVAL=180;
-enum class Operation:uint8_t { None=0, Power=1, Interval=2, Snapshot=3, Ping=4, Frequency=5, ChannelPrepare=6, ChannelCommit=7, ChannelVerify=8, ChannelFinalize=9, ProfilePrepare=10, ProfileCommit=11, ProfileVerify=12, ProfileFinalize=13, AirtimeOverride=14 };
+enum class Operation:uint8_t { None=0, Power=1, Interval=2, Snapshot=3, Ping=4, Frequency=5, ChannelPrepare=6, ChannelCommit=7, ChannelVerify=8, ChannelFinalize=9, ProfilePrepare=10, ProfileCommit=11, ProfileVerify=12, ProfileFinalize=13, AirtimeOverride=14, SetSwitch=15, PressButton=16, SetNumber=17 };
 // The value binds every phase to the same transaction and channel. No wall clock is required.
 inline int32_t channel_token(uint32_t id,uint32_t khz){for(unsigned i=0;i<OPERATING_CHANNELS.size();++i)if(OPERATING_CHANNELS[i]==khz&&id&&id<=0x07ffffffu)return int32_t((id<<4)|i);return 0;}
 inline uint32_t token_channel(int32_t value){uint32_t v=uint32_t(value);return value>0&&(v>>4)&&((v&15)<OPERATING_CHANNELS.size())?OPERATING_CHANNELS[v&15]:0;}
-inline int32_t profile_token(uint32_t id,const Phy &p){const auto code=phy_code(p);if(!id||!code)return 0;if(code&EXT_PHY)return id<=4095?int32_t(0x40000000u|(id<<18)|(code&(EXT_PHY-1))):0;return id<=32767?int32_t((id<<15)|code):0;}
-inline Phy operation_phy(Operation op,int32_t value){Phy p;if(op>=Operation::ProfilePrepare&&op<=Operation::ProfileFinalize){const uint32_t v=uint32_t(value);if(value<=0)p.khz=0;else if(v&0x40000000u){if(!((v>>18)&4095u)||!decode_phy(EXT_PHY|(v&(EXT_PHY-1)),p))p.khz=0;}else if(!(v>>15)||!decode_phy(v&0x7fff,p))p.khz=0;}else p.khz=token_channel(value);return p;}
+inline int32_t profile_token(uint32_t id,const Phy &p){const auto code=phy_code(p);if(!id||!code)return 0;if(code&WIDE_PHY){if(id>1023)return 0;uint32_t raw=0x80000000u|(id<<21)|(code&(WIDE_PHY-1));int32_t token;std::memcpy(&token,&raw,4);return token;}if(code&EXT_PHY)return id<=4095?int32_t(0x40000000u|(id<<18)|(code&(EXT_PHY-1))):0;return id<=32767?int32_t((id<<15)|code):0;}
+inline Phy operation_phy(Operation op,int32_t value){Phy p;if(op>=Operation::ProfilePrepare&&op<=Operation::ProfileFinalize){const uint32_t v=uint32_t(value);if(v&0x80000000u){if(!((v>>21)&1023u)||!decode_phy(WIDE_PHY|(v&(WIDE_PHY-1)),p))p.khz=0;}else if(value<=0)p.khz=0;else if(v&0x40000000u){if(!((v>>18)&4095u)||!decode_phy(EXT_PHY|(v&(EXT_PHY-1)),p))p.khz=0;}else if(!(v>>15)||!decode_phy(v&0x7fff,p))p.khz=0;}else p.khz=token_channel(value);return p;}
 constexpr uint32_t CHANNEL_PHASE_MS=30000, CHANNEL_PREPARE_LEASE_MS=90000, CHANNEL_TRIAL_LEASE_MS=120000;
-struct Control { Mac target{}; uint32_t epoch=0, sequence=0; Operation op=Operation::None; int32_t value=0; };
+struct Control { Mac target{}; uint32_t epoch=0, sequence=0; Operation op=Operation::None; int32_t value=0; uint32_t schema=0; float argument=0; };
 struct Receipt { Mac target{}; uint32_t epoch=0, sequence=0; uint8_t status=0; int8_t power=10; uint32_t interval=180; float rssi=NAN,snr=NAN; bool immediate=false; int8_t max_power=10; uint8_t hardware_max=10,profile=0; bool airtime=false,lab_override_allowed=false,lab_override_active=false; uint32_t airtime_used=0,airtime_limit=0,airtime_wait=0; };
+inline bool actuator_operation(Operation op){return op==Operation::SetSwitch||op==Operation::PressButton||op==Operation::SetNumber;}
 inline bool valid_operation(Operation op,int32_t value){
- switch(op){case Operation::None:case Operation::Snapshot:case Operation::Ping:return value==0;case Operation::Power:return value>=-3&&value<=22;case Operation::Frequency:return value>0&&operating_channel(uint32_t(value));case Operation::ChannelPrepare:case Operation::ChannelCommit:case Operation::ChannelVerify:case Operation::ChannelFinalize:return token_channel(value)!=0;case Operation::ProfilePrepare:case Operation::ProfileCommit:case Operation::ProfileVerify:case Operation::ProfileFinalize:return operation_phy(op,value).wire_valid();case Operation::AirtimeOverride:return value==0||value==1;case Operation::Interval:return value>=int32_t(MIN_INTERVAL)&&value<=int32_t(MAX_INTERVAL);default:return false;}
+ switch(op){case Operation::SetSwitch:case Operation::PressButton:case Operation::SetNumber:return value>=0&&value<int32_t(MAX_ENTITIES);case Operation::None:case Operation::Snapshot:case Operation::Ping:return value==0;case Operation::Power:return value>=-3&&value<=22;case Operation::Frequency:return value>0&&operating_channel(uint32_t(value));case Operation::ChannelPrepare:case Operation::ChannelCommit:case Operation::ChannelVerify:case Operation::ChannelFinalize:return token_channel(value)!=0;case Operation::ProfilePrepare:case Operation::ProfileCommit:case Operation::ProfileVerify:case Operation::ProfileFinalize:return operation_phy(op,value).wire_valid();case Operation::AirtimeOverride:return value==0||value==1;case Operation::Interval:return value>=int32_t(MIN_INTERVAL)&&value<=int32_t(MAX_INTERVAL);default:return false;}
 }
 inline void put_float(Bytes &b,float f){uint32_t x;std::memcpy(&x,&f,4);put32(b,x);}
 inline float get_float(const uint8_t *p){uint32_t x=get32(p);float f;std::memcpy(&f,&x,4);return f;}
-inline Bytes encode_control(const Control &c){Bytes b{1};b.insert(b.end(),c.target.begin(),c.target.end());put32(b,c.epoch);put32(b,c.sequence);b.push_back(uint8_t(c.op));put32(b,uint32_t(c.value));return b;}
-inline bool decode_control(const Bytes &b,Control &c){if(b.size()!=20||b[0]!=1)return false;std::copy_n(b.begin()+1,6,c.target.begin());c.epoch=get32(b.data()+7);c.sequence=get32(b.data()+11);c.op=Operation(b[15]);uint32_t raw=get32(b.data()+16);std::memcpy(&c.value,&raw,4);return c.epoch&&(c.sequence||c.op!=Operation::None)&&valid_operation(c.op,c.value);}
+inline Bytes encode_control(const Control &c){Bytes b{1};b.insert(b.end(),c.target.begin(),c.target.end());put32(b,c.epoch);put32(b,c.sequence);b.push_back(uint8_t(c.op));put32(b,uint32_t(c.value));if(actuator_operation(c.op)){put32(b,c.schema);put_float(b,c.argument);}return b;}
+inline bool decode_control(const Bytes &b,Control &c){if((b.size()!=20&&b.size()!=28)||b[0]!=1)return false;std::copy_n(b.begin()+1,6,c.target.begin());c.epoch=get32(b.data()+7);c.sequence=get32(b.data()+11);c.op=Operation(b[15]);uint32_t raw=get32(b.data()+16);std::memcpy(&c.value,&raw,4);if(actuator_operation(c.op)){if(b.size()!=28||c.sequence)return false;c.schema=get32(b.data()+20);c.argument=get_float(b.data()+24);if(!c.schema||!std::isfinite(c.argument))return false;}else if(b.size()!=20)return false;
+ return c.epoch&&(c.sequence||c.op!=Operation::None)&&valid_operation(c.op,c.value);}
 inline Bytes encode_receipt(const Receipt &r){Bytes b{2};b.insert(b.end(),r.target.begin(),r.target.end());put32(b,r.epoch);put32(b,r.sequence);b.push_back(r.status);b.push_back(uint8_t(r.power));put32(b,r.interval);put_float(b,r.rssi);put_float(b,r.snr);if(r.immediate){b.push_back(2);b.push_back(uint8_t(r.max_power));b.push_back(r.hardware_max);b.push_back(r.profile);if(r.airtime){b.push_back(uint8_t(r.lab_override_allowed)|(uint8_t(r.lab_override_active)<<1));put32(b,r.airtime_used);put32(b,r.airtime_limit);put32(b,r.airtime_wait);}}return b;}
 inline bool decode_receipt(const Bytes &b,Receipt &r){if((b.size()!=29&&b.size()!=33&&b.size()!=46)||b[0]!=2)return false;r.immediate=b.size()>=33;r.airtime=b.size()==46;r.lab_override_allowed=r.lab_override_active=false;r.airtime_used=r.airtime_limit=r.airtime_wait=0;r.max_power=r.immediate?int8_t(b[30]):10;r.hardware_max=r.immediate?b[31]:10;r.profile=r.immediate?b[32]:0;if(r.immediate&&(b[29]!=2||r.max_power<-3||r.max_power>22||r.hardware_max>22||r.max_power>r.hardware_max||r.profile>2))return false;std::copy_n(b.begin()+1,6,r.target.begin());r.epoch=get32(b.data()+7);r.sequence=get32(b.data()+11);r.status=b[15];r.power=int8_t(b[16]);r.interval=get32(b.data()+17);r.rssi=get_float(b.data()+21);r.snr=get_float(b.data()+25);if(r.airtime){auto flags=b[33];r.lab_override_allowed=flags&1;r.lab_override_active=flags&2;r.airtime_used=get32(b.data()+34);r.airtime_limit=get32(b.data()+38);r.airtime_wait=get32(b.data()+42);if(flags>3||(r.lab_override_allowed&&r.profile!=2)||(r.lab_override_active&&!r.lab_override_allowed)||r.airtime_used>3600000||r.airtime_limit>3600000||r.airtime_wait>3604)return false;}return r.epoch&&r.sequence&&r.status<=1&&valid_operation(Operation::Power,r.power)&&r.power<=r.max_power&&r.interval>=MIN_INTERVAL&&r.interval<=MAX_INTERVAL;}
 // Numeric-only snapshots retain their historical wire bytes. A new marker after
@@ -36,16 +38,20 @@ inline bool valid_text(const std::string &s){
   while(n--){uint8_t b=s[i++];if((b&0xc0)!=0x80)return false;v=(v<<6)|(b&63);}if(v<min||v>0x10ffff||(v>=0xd800&&v<=0xdfff))return false;
  }return true;
 }
+inline bool valid_number_traits(float lo,float hi,float step){return std::isfinite(lo)&&std::isfinite(hi)&&std::isfinite(step)&&lo<=hi&&step>0;}
+inline bool number_allowed(float v,float lo,float hi,float step){if(!valid_number_traits(lo,hi,step)||!std::isfinite(v)||v<lo||v>hi)return false;double index=(double(v)-lo)/step;return std::abs(index-std::round(index))<=0.0001;}
 inline bool put_typed_value(Bytes &b,const Field &f){
- switch(f.kind){case EntityKind::Numeric:put_float(b,f.value);return true;
- case EntityKind::Binary:if(std::isfinite(f.value)&&f.value!=0&&f.value!=1)return false;b.push_back(std::isfinite(f.value)?uint8_t(f.value):2);return true;
+ switch(f.kind){case EntityKind::Number:case EntityKind::Numeric:put_float(b,f.value);return true;
+ case EntityKind::Button:return true;
+ case EntityKind::Switch:case EntityKind::Binary:if(std::isfinite(f.value)&&f.value!=0&&f.value!=1)return false;b.push_back(std::isfinite(f.value)?uint8_t(f.value):2);return true;
  case EntityKind::Text:if(!f.text_valid){b.push_back(255);return true;}return valid_text(f.text)&&putstr(b,f.text,MAX_TEXT_BYTES);
  default:return false;}
 }
 inline bool get_typed_value(const Bytes &b,size_t &p,Field &f){
+ if(f.kind==EntityKind::Button)return true;
  if(p>=b.size())return false;
- switch(f.kind){case EntityKind::Numeric:if(b.size()-p<4)return false;f.value=get_float(b.data()+p);p+=4;if(!std::isfinite(f.value))f.value=NAN;return true;
- case EntityKind::Binary:{uint8_t v=b[p++];if(v>2)return false;f.value=v==2?NAN:float(v);return true;}
+ switch(f.kind){case EntityKind::Number:case EntityKind::Numeric:if(b.size()-p<4)return false;f.value=get_float(b.data()+p);p+=4;if(!std::isfinite(f.value))f.value=NAN;return true;
+ case EntityKind::Switch:case EntityKind::Binary:{uint8_t v=b[p++];if(v>2)return false;f.value=v==2?NAN:float(v);return true;}
  case EntityKind::Text:if(b[p]==255){++p;f.text.clear();f.text_valid=false;return true;}f.text_valid=true;return getstr(b,p,f.text,MAX_TEXT_BYTES)&&valid_text(f.text);
  default:return false;}
 }
@@ -54,7 +60,7 @@ inline bool encode_typed(const Snapshot &s,Bytes &b){
  b.push_back(uint8_t(s.fields.size()));std::set<std::string> ids;
  for(const auto &f:s.fields){if(!valid_id(f.id)||!ids.insert(f.id).second||f.decimals>7)return false;
   b.push_back(uint8_t(f.kind));if(!putstr(b,f.id,31)||!putstr(b,f.name,63)||!putstr(b,f.unit,16)||!putstr(b,f.cls,24))return false;
-  b.push_back(f.decimals);if(!put_typed_value(b,f))return false;
+  b.push_back(f.decimals);if(f.kind==EntityKind::Number){if(!valid_number_traits(f.minimum,f.maximum,f.step))return false;put_float(b,f.minimum);put_float(b,f.maximum);put_float(b,f.step);}if(!put_typed_value(b,f))return false;
  }return b.size()<=CHUNK*MAX_CHUNKS;
 }
 inline bool decode_typed(const Bytes &b,Snapshot &out){
@@ -62,7 +68,7 @@ inline bool decode_typed(const Bytes &b,Snapshot &out){
  Snapshot s;size_t p=2;if(!getstr(b,p,s.name,31)||!valid_id(s.name,true)||!getstr(b,p,s.friendly,63)||p>=b.size())return false;
  unsigned n=b[p++];if(!n||n>MAX_ENTITIES)return false;std::set<std::string> ids;
  for(unsigned i=0;i<n;++i){if(p>=b.size())return false;Field f;f.kind=EntityKind(b[p++]);if(!getstr(b,p,f.id,31)||!valid_id(f.id)||!ids.insert(f.id).second||!getstr(b,p,f.name,63)||!getstr(b,p,f.unit,16)||!getstr(b,p,f.cls,24)||p>=b.size())return false;
- f.decimals=b[p++];if(f.decimals>7||!get_typed_value(b,p,f))return false;s.fields.push_back(std::move(f));}
+ f.decimals=b[p++];if(f.kind==EntityKind::Number){if(b.size()-p<12)return false;f.minimum=get_float(b.data()+p);f.maximum=get_float(b.data()+p+4);f.step=get_float(b.data()+p+8);p+=12;if(!valid_number_traits(f.minimum,f.maximum,f.step))return false;}if(f.decimals>7||!get_typed_value(b,p,f))return false;s.fields.push_back(std::move(f));}
  if(p!=b.size()||!typed(s))return false;
  out=std::move(s);return true;
 }

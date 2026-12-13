@@ -24,14 +24,16 @@ def check(c):
     if 'sensors' in c:
         ids=[e['object_id'] for e in c['sensors']]
         if not 1<=len(ids)<=16 or len(set(ids))!=len(ids): raise cv.Invalid('1-16 distinct sensors required in manual mode')
-        if c['exclude_sensors'] or c['exclude_entities']: raise cv.Invalid('exclude_sensors and exclude_entities are only supported in automatic mode')
+        if c['exclude_sensors'] or c['exclude_entities'] or c['export_actuators']: raise cv.Invalid('exclude_sensors, exclude_entities and export_actuators are only supported in automatic mode')
+    if c['export_actuators'] and (not c['radio_discovery'] or len(set(c['export_actuators']))!=len(c['export_actuators'])):
+        raise cv.Invalid('Actuators require authenticated discovery and unique object IDs')
     return c
 def network_id(v):
     v=cv.string_strict(v)
     if not 1<=len(v)<=31 or any(c not in 'abcdefghijklmnopqrstuvwxyz0123456789-' for c in v):
         raise cv.Invalid('Network ID must contain 1-31 lowercase letters, digits or hyphens')
     return v
-CONFIG_SCHEMA=cv.All(cv.Schema({cv.Optional('radio_discovery',default=True):cv.boolean,cv.Optional('discovery_mode',default='RENDEZVOUS'):cv.one_of('RENDEZVOUS','SCAN',upper=True),cv.Optional('network_id',default='home'):network_id,cv.Optional('radio_policy',default={}):cv.All(POLICY_SCHEMA,validate_policy),cv.GenerateID():cv.declare_id(Node),cv.Required('radio_id'):cv.use_id(sx126x.SX126x),cv.Required('radio_key'):cv.sensitive(radio_key),cv.Optional('node_name'):cv.string_strict,cv.Optional('friendly_name'):cv.string_strict,cv.Optional('exclude_entities',default=[]):cv.ensure_list(id_str),cv.Optional('exclude_sensors',default=[]):cv.ensure_list(cv.use_id(sensor.Sensor)),cv.Optional('nmea_fix_guard'):cv.boolean,cv.Optional('sensors'):cv.ensure_list(cv.Schema({cv.Required('source_id'):cv.use_id(sensor.Sensor),cv.Required('object_id'):id_str,cv.Required('name'):cv.string_strict,cv.Optional('unit',default=''):cv.string_strict,cv.Optional('device_class',default=''):cv.string_strict,cv.Optional('accuracy_decimals',default=0):cv.int_range(min=0,max=7)}))}).extend(cv.COMPONENT_SCHEMA),cv.only_with_framework('esp-idf'),check)
+CONFIG_SCHEMA=cv.All(cv.Schema({cv.Optional('radio_discovery',default=True):cv.boolean,cv.Optional('discovery_mode',default='RENDEZVOUS'):cv.one_of('RENDEZVOUS','SCAN',upper=True),cv.Optional('network_id',default='home'):network_id,cv.Optional('radio_policy',default={}):cv.All(POLICY_SCHEMA,validate_policy),cv.GenerateID():cv.declare_id(Node),cv.Required('radio_id'):cv.use_id(sx126x.SX126x),cv.Required('radio_key'):cv.sensitive(radio_key),cv.Optional('node_name'):cv.string_strict,cv.Optional('friendly_name'):cv.string_strict,cv.Optional('export_actuators',default=[]):cv.ensure_list(id_str),cv.Optional('exclude_entities',default=[]):cv.ensure_list(id_str),cv.Optional('exclude_sensors',default=[]):cv.ensure_list(cv.use_id(sensor.Sensor)),cv.Optional('nmea_fix_guard'):cv.boolean,cv.Optional('sensors'):cv.ensure_list(cv.Schema({cv.Required('source_id'):cv.use_id(sensor.Sensor),cv.Required('object_id'):id_str,cv.Required('name'):cv.string_strict,cv.Optional('unit',default=''):cv.string_strict,cv.Optional('device_class',default=''):cv.string_strict,cv.Optional('accuracy_decimals',default=0):cv.int_range(min=0,max=7)}))}).extend(cv.COMPONENT_SCHEMA),cv.only_with_framework('esp-idf'),check)
 def final_validate(c):
     if c['discovery_mode']=='SCAN' and (not c['radio_discovery'] or 'radio_id' not in c):
         raise cv.Invalid('SCAN requires radio discovery and a radio_id')
@@ -56,6 +58,7 @@ async def to_code(c):
     cg.add(var.set_auto_discovery('sensors' not in c))
     cg.add(var.set_nmea_fix_guard(c.get('nmea_fix_guard','sensors' in c)))
     for id in c['exclude_entities']: cg.add(var.exclude_entity(id))
+    for id in c['export_actuators']: cg.add(var.export_actuator(id))
     for source in c['exclude_sensors']:
         cg.add(var.exclude_sensor(await cg.get_variable(source)))
     for i,b in enumerate(base64.b64decode(c['radio_key'])): cg.add(var.set_key_byte(i,b))

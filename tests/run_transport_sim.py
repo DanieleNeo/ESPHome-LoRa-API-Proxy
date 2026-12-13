@@ -12,7 +12,7 @@ with tempfile.TemporaryDirectory() as d:
     wire.symlink_to(root/'components'/'lora_api_wire',target_is_directory=True)
     (wire.parent/"lora_api_gateway").symlink_to(root/"components"/"lora_api_gateway",target_is_directory=True)
     cxx=os.environ.get('CXX','g++')
-    flags=[cxx,'-std=c++17','-Wall','-Wextra','-Werror','-O2','-DUSE_SENSOR','-DUSE_BINARY_SENSOR','-DUSE_TEXT_SENSOR','-I'+str(root/'tests/sim/stubs'),'-I'+str(tmp)]
+    flags=[cxx,'-std=c++17','-Wall','-Wextra','-Werror','-O2','-DUSE_SENSOR','-DUSE_BINARY_SENSOR','-DUSE_TEXT_SENSOR','-DUSE_SWITCH','-DUSE_NUMBER','-DUSE_BUTTON','-I'+str(root/'tests/sim/stubs'),'-I'+str(tmp)]
     sources=['tests/sim/transport.cpp','components/lora_api_gateway/lora_api_gateway.cpp','components/lora_api_node/lora_api_node.cpp','components/lora_radio/lora_radio.cpp','components/lora_gateway_survey/lora_gateway_survey.cpp']
     for backend in ('legacy','async') if args.backend=='both' else (args.backend,):
         extra=['-I'+str(root/'tests/sim/async_stubs')] if backend=='async' else []

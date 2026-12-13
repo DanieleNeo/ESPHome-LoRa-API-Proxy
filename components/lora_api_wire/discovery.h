@@ -8,8 +8,8 @@ constexpr uint8_t DISCOVERY_VERSION=3, ASSOCIATED_VERSION=4;
 struct BootstrapProfile {
  uint32_t frequency=868300000, bandwidth=125000;
  uint8_t sf=7, cr=5, preamble=8;
- Phy phy() const {return Phy{frequency/1000u,uint16_t(bandwidth/1000u),sf,cr,preamble};}
- void set_phy(const Phy &p){frequency=p.khz*1000u;bandwidth=p.bw*1000u;sf=p.sf;cr=p.cr;preamble=p.preamble;}
+ Phy phy() const {return Phy{frequency/1000u,float(bandwidth)/1000.f,sf,cr,preamble};}
+ void set_phy(const Phy &p){frequency=p.khz*1000u;bandwidth=uint32_t(std::lround(p.bw*1000.f));sf=p.sf;cr=p.cr;preamble=p.preamble;}
  bool supported(bool scan=false) const {
   if(frequency%1000u||bandwidth%1000u||bandwidth>250000u)return false;
   if(!scan)return phy()==Phy{};

@@ -1,0 +1,27 @@
+# Illustrative additions to an existing automatic node configuration.
+# Merge entries into existing sections; do not duplicate YAML keys.
+# These template entities do not drive physical GPIOs.
+switch:
+  - platform: template
+    name: Test Switch
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+button:
+  - platform: template
+    name: Test Button
+    on_press:
+      - logger.log: "Remote test button dispatched"
+number:
+  - platform: template
+    name: Test Number
+    optimistic: true
+    min_value: 0
+    max_value: 100
+    step: 1
+    initial_value: 50
+lora_api_node:
+  # Retain all existing node parameters and radio policy.
+  export_actuators:
+    - test_switch
+    - test_button
+    - test_number

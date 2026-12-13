@@ -7,7 +7,7 @@ namespace esphome::lora_radio_ctrl {
 // Requested profile is distinct from active PHY. Same-link comparison deliberately ignores power.
 struct Profile {
   uint32_t frequency_khz=868300;
-  uint16_t bandwidth_khz=125;
+  float bandwidth_khz=125;
   uint8_t sf=7, cr=5, preamble=8;
   int8_t power=10;
   bool valid(int max_power) const {

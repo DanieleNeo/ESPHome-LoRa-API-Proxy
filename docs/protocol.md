@@ -61,3 +61,7 @@ The optional authenticated 46-byte receipt includes airtime capability/state and
 ## 0.6.0-alpha2 extension
 
 Alpha2 typed snapshots and extended PHY tokens preserve legacy numeric frames and canonical legacy PHY codes. See [typed entities and laboratory channel plan](typed-entities-060-alpha2.md) for the new encoding, local admission rules and rollout requirements.
+
+## Alpha3 extension
+
+See [authorized actuators and extended PHY](actuator-entities-060-alpha3.md) for the new typed descriptors, catalog-bound standalone commands and wide PHY tokens. The existing formats remain supported.

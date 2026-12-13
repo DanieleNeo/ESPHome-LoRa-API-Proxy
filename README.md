@@ -1,4 +1,6 @@
-# ESPHome LoRa API Proxy — 0.6.0-alpha2
+# ESPHome LoRa API Proxy — 0.6.0-alpha3
+
+0.6.0-alpha3 adds opt-in native Switch, Button and Number control and extended SF6–12 / ten LoRa bandwidths with profile admission bounded by nominal band edges and the 3.5 s estimated maximum frame airtime. Update gateway first, then all nodes; retain the current PHY until all nodes are updated. No mandatory YAML or card changes. See [actuators and extended PHY](docs/actuator-entities-060-alpha3.md).
 
 0.6.0-alpha2 adds automatic binary and text sensors, typed telemetry and an explicit LABORATORY-only 25 kHz channel grid across 863–870 MHz (bandwidth-aware centres). **Update gateway first, then all nodes.** Preserve NVS, secrets and the bootstrap PHY. The card and existing YAML remain compatible. See [typed entities and laboratory channel plan](docs/typed-entities-060-alpha2.md).
 

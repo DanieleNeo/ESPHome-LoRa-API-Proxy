@@ -29,7 +29,7 @@ int main(){
  assert(!Phy({869525,250,7,5,8}).valid());
  assert(phy_airtime_ms(194,slow)>airtime_ms(194)&&phy_airtime_ms(194,slow)<4000);
  for(auto f:OPERATING_CHANNELS)for(unsigned bw:{125u,250u})for(unsigned sf=7;sf<=9;++sf)for(unsigned cr=5;cr<=8;++cr)for(unsigned pre=8;pre<=32;++pre){
-  Phy candidate{f,uint16_t(bw),uint8_t(sf),uint8_t(cr),uint8_t(pre)};
+  Phy candidate{f,float(bw),uint8_t(sf),uint8_t(cr),uint8_t(pre)};
   if(candidate.valid()){assert(decode_phy(phy_code(candidate),restored)&&restored==candidate&&phy_airtime_ms(194,candidate)<4000);}
   else if(candidate.wire_valid())assert(decode_phy(phy_code(candidate),restored)&&restored==candidate&&(phy_code(candidate)&EXT_PHY));
   else assert(phy_code(candidate)==0);

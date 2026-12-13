@@ -8,7 +8,7 @@ int main(){
  ChannelPlan lab(0);for(uint32_t f=863075;f<=869925;f+=25)lab.add_lab(f);
  assert(plan_channels(lab).size()==275&&next_scan_channel(869925,lab)==863075);
  std::set<uint32_t> codes;unsigned checked=0;
- for(auto f:plan_channels(lab))for(uint16_t bw:{125,250})for(uint8_t sf=7;sf<=9;++sf)for(uint8_t cr=5;cr<=8;++cr)for(uint8_t pre=8;pre<=32;++pre){
+ for(auto f:plan_channels(lab))for(float bw:{125,250})for(uint8_t sf=7;sf<=9;++sf)for(uint8_t cr=5;cr<=8;++cr)for(uint8_t pre=8;pre<=32;++pre){
   Phy q{f,bw,sf,cr,pre},decoded;
   if(!q.valid(lab)){assert(!q.wire_valid()&&!phy_code(q));continue;}
   auto code=phy_code(q);assert(code&&codes.insert(code).second&&decode_phy(code,decoded)&&decoded==q);

@@ -1,3 +1,9 @@
+# 0.6.0-alpha3 — Authorized actuators and extended PHY
+
+- Native opt-in Switch, Button and Number discovery and authenticated commands, catalog binding, validated numeric range and step, receipt deduplication and authoritative state snapshots.
+- SF6–12 and ten native bandwidths, CR4/5–4/8 retained; preamble 8–32 (SF6 >=12), local policy and estimated 3.5 s maximum-frame admission. Legacy PHY encodings preserved; new combinations in RENDEZVOUS only.
+- Gateway-first upgrade, then all nodes before migration. No mandatory YAML/card changes. Host codec and both simulated transport backends pass; physical target build and RF qualification pending. See `docs/actuator-entities-060-alpha3.md`.
+
 # 0.6.0-alpha2 — Typed sensors and laboratory frequency plan
 
 - Automatic binary and text sensor discovery, native virtual API types, shared stable IDs, missing-state semantics and bounded UTF-8 text. Optional `exclude_entities` filters all supported types. Legacy numeric-only snapshots remain byte-compatible.

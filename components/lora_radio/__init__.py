@@ -16,8 +16,8 @@ CHANNELS = ['868.100 MHz','868.150 MHz','868.200 MHz','868.250 MHz','868.300 MHz
 # Name overrides are optional; controls are ordinary registered ESPHome entities.
 NUMBERS = [
     ('frequency','LoRa proposed frequency','MHz',868.1,868.5,0.2),
-    ('bandwidth','LoRa proposed bandwidth','kHz',125,250,125),
-    ('spreading_factor','LoRa proposed spreading factor','',7,9,1),
+    ('bandwidth','LoRa proposed bandwidth','kHz',7.81,500,0.01),
+    ('spreading_factor','LoRa proposed spreading factor','',6,12,1),
     ('coding_rate','LoRa proposed CR denominator','',5,8,1),
     ('preamble','LoRa proposed preamble','',8,32,1),
     ('tx_power','LoRa proposed local TX power','dBm',-3,10,1),
@@ -30,7 +30,7 @@ SCHEMA[cv.Optional('member_select',default={'name':'LoRa member to forget'})]=se
 SCHEMA[cv.Optional('members',default={'name':'LoRa registered members'})]=text_sensor.text_sensor_schema(entity_category='diagnostic')
 SCHEMA[cv.Optional('member_action',default={'name':'LoRa membership action'})]=text_sensor.text_sensor_schema(entity_category='diagnostic')
 for key,name,unit,_,_,_ in NUMBERS:
-    SCHEMA[cv.Optional(key,default={'name':name}) if key!='frequency' else cv.Optional(key)]=number.number_schema(ProfileNumber,entity_category='config',unit_of_measurement=unit)
+    SCHEMA[cv.Optional(key,default=({'name':name,'mode':'BOX'} if key=='bandwidth' else {'name':name})) if key!='frequency' else cv.Optional(key)]=number.number_schema(ProfileNumber,entity_category='config',unit_of_measurement=unit)
 for key,name in BUTTONS:
     # Retain the old Apply channel YAML key as an explicit compatibility alias.
     # The default Apply button submits the complete staged network profile.

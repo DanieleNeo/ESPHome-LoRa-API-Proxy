@@ -17,11 +17,12 @@ inline uint32_t get32(const uint8_t *p){return uint32_t(p[0])|(uint32_t(p[1])<<8
 inline bool putstr(Bytes &b,const std::string &s,size_t max){if(s.size()>max)return false;b.push_back(uint8_t(s.size()));b.insert(b.end(),s.begin(),s.end());return true;}
 inline bool getstr(const Bytes &b,size_t &p,std::string &s,size_t max){if(p>=b.size())return false;size_t n=b[p++];if(n>max||n>b.size()-p)return false;s.assign(reinterpret_cast<const char*>(b.data()+p),n);p+=n;return s.find('\0')==std::string::npos;}
 inline bool valid_id(const std::string &s,bool hostname=false){if(s.empty()||s.size()>31)return false;for(char c:s)if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c==(hostname?'-':'_')))return false;return true;}
-enum class EntityKind:uint8_t { Numeric=0, Binary=1, Text=2 };
+enum class EntityKind:uint8_t { Numeric=0, Binary=1, Text=2, Switch=3, Button=4, Number=5 };
 constexpr size_t MAX_TEXT_BYTES=64;
 struct Field {
  std::string id,name,unit,cls;uint8_t decimals=0;float value=std::numeric_limits<float>::quiet_NaN();
  EntityKind kind=EntityKind::Numeric;std::string text;bool text_valid=false;
+ float minimum=0,maximum=0,step=0;
  Field()=default;
  Field(std::string i,std::string n,std::string u,std::string c,uint8_t d,float v):id(std::move(i)),name(std::move(n)),unit(std::move(u)),cls(std::move(c)),decimals(d),value(v){}
 };
