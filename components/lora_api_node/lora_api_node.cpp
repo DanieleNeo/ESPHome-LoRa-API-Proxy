@@ -22,7 +22,7 @@ bool LoraApiNode::prepare_catalog(){
   if(snapshot_.friendly.empty())snapshot_.friendly=snapshot_.name;
  }
  if(auto_discovery_){
-  sources_.clear();snapshot_.fields.clear();actuators_.clear();
+  sources_.clear();snapshot_.fields.clear();actuators_.clear();lights_.clear();
   using Reader=std::function<void(Field &)>;
   std::vector<std::pair<Field,Reader>> discovered;
   [[maybe_unused]] auto meta=[&](auto *entity,Field &f){
@@ -94,8 +94,55 @@ bool LoraApiNode::prepare_catalog(){
    discovered.emplace_back(std::move(f),[s](Field &v){v.value=NAN;if(s->size()!=v.options.size())return;for(size_t i=0;i<v.options.size();++i)if(v.options[i]!=s->option_at(i))return;auto index=s->active_index();if(index.has_value()&&*index<v.options.size())v.value=float(*index);});
   }
 #endif
-  for(const auto &id:actuator_ids_)if(!actuators_.count(id)){ESP_LOGE(TAG,"Actuator not found or not public: %s",id.c_str());return false;}
-  ESP_LOGI(TAG,"ACTUATOR_CATALOG exported=%u not_authorized=%u",unsigned(actuators_.size()),skipped);
+#ifdef USE_LIGHT
+  for(auto *s:App.get_lights()){
+   Field f;if(!meta(s,f)||!allowed(f))continue;f.kind=EntityKind::Light;
+   if(!snapshot_.extended){ESP_LOGE(TAG,"Light requires extended_catalog");return false;}
+   auto traits=s->get_traits();for(uint8_t m:{1,3,7,11,19,35,39,47,51})if(traits.supports_color_mode(light::ColorMode(m)))f.light_modes.push_back(m);
+   f.minimum=traits.get_min_mireds();f.maximum=traits.get_max_mireds();if(!valid_light_traits(f))return false;
+   lights_[f.id]=[s,f](const LightCommand &l){
+    if(!light_allowed(f,l))return false;
+    auto call=s->make_call();const auto &v=l.v;auto flags=l.flags;
+    if(flags&128)call.set_color_mode(light::ColorMode(l.mode));
+    if(flags&1)call.set_state(bool(l.on));
+    if(flags&2)call.set_brightness(v[0]);
+    if(flags&4){call.set_red(v[1]);call.set_green(v[2]);call.set_blue(v[3]);}
+    if(flags&8)call.set_white(v[4]);
+    if(flags&16)call.set_color_temperature(v[5]);
+    if(flags&32)call.set_transition_length(l.transition);
+    if(flags&64)call.set_color_brightness(v[6]);
+    if(flags&256)call.set_cold_white(v[7]);
+    if(flags&512)call.set_warm_white(v[8]);
+    call.perform();return true;
+   };
+   discovered.emplace_back(std::move(f),[s](Field &v){
+    const auto &x=s->remote_values;auto q=[](float z){return uint8_t(std::lround(std::isfinite(z)?std::clamp(z,0.0f,1.0f)*255:0));};
+    float ct=x.get_color_temperature();auto t=uint16_t(std::lround(std::isfinite(ct)?std::clamp(ct,0.0f,65535.0f):0));
+    v.light_state={uint8_t(x.get_color_mode()),uint8_t(x.is_on()),q(x.get_brightness()),q(x.get_color_brightness()),q(x.get_red()),q(x.get_green()),q(x.get_blue()),q(x.get_white()),q(x.get_cold_white()),q(x.get_warm_white()),uint8_t(t),uint8_t(t>>8)};v.value=float(x.is_on());
+   });
+  }
+#endif
+#ifdef USE_COVER
+  for(auto *s:App.get_covers()){
+   Field f;if(!meta(s,f)||!allowed(f))continue;f.kind=EntityKind::Cover;
+   if(!snapshot_.extended){ESP_LOGE(TAG,"Cover requires extended_catalog");return false;}
+   auto traits=[](auto *c){auto t=c->get_traits();return uint8_t((t.get_is_assumed_state()?COVER_ASSUMED:0)|(t.get_supports_position()?COVER_POSITION:0)|(t.get_supports_tilt()?COVER_TILT:0)|(t.get_supports_stop()?COVER_STOP:0)|(t.get_supports_toggle()?COVER_TOGGLE:0)|(t.get_supports_stop_tilt()?COVER_STOP_TILT:0));};
+   f.cover_traits=traits(s);const auto declared=f.cover_traits;
+   actuators_[f.id]=[s,traits,declared](float v){
+    if(traits(s)!=declared||!cover_allowed(declared,v))return false;
+    uint8_t flags,p,t;if(!cover_command(v,flags,p,t))return false;auto call=s->make_call();
+    if(flags&CV_STOP)call.set_command_stop();
+    if(flags&CV_STOP_TILT)call.set_command_stop_tilt();
+    if(flags&CV_TOGGLE)call.set_command_toggle();
+    if(flags&CV_POSITION)call.set_position(p/100.0f);
+    if(flags&CV_TILT)call.set_tilt(t/100.0f);
+    call.perform();return true;
+   };
+   discovered.emplace_back(std::move(f),[s,traits](Field &v){v.value=NAN;if(traits(s)!=v.cover_traits)return;auto op=uint8_t(s->current_operation);if(op<=2)v.value=pack24(cover_percent(s->position),(v.cover_traits&COVER_TILT)?cover_percent(s->tilt):255,op);});
+  }
+#endif
+  for(const auto &id:actuator_ids_)if(!actuators_.count(id)&&!lights_.count(id)){ESP_LOGE(TAG,"Actuator not found or not public: %s",id.c_str());return false;}
+  ESP_LOGI(TAG,"ACTUATOR_CATALOG exported=%u not_authorized=%u",unsigned(actuators_.size()+lights_.size()),skipped);
   if(discovered.size()>MAX_ENTITIES){ESP_LOGE(TAG,"Entity catalog rejected: more than 32 entities; use exclude_entities or manual mapping");return false;}
   // Stable ordering is independent of ESPHome registration order.
   std::sort(discovered.begin(),discovered.end(),[](const auto &a,const auto &b){return a.first.id<b.first.id;});
@@ -148,7 +195,8 @@ bool LoraApiNode::changed_event(uint32_t now){
 bool LoraApiNode::execute_actuator(const Control &c){
  if(!discovery_enabled_||!join_verified_||migration_token_||channel_trial_||pending_channel_||c.sequence||c.schema!=schema_fingerprint(snapshot_)||c.value<0||size_t(c.value)>=snapshot_.fields.size())return false;
  const auto &f=snapshot_.fields[size_t(c.value)];
- const auto kind=c.op==Operation::SetSwitch?EntityKind::Switch:c.op==Operation::PressButton?EntityKind::Button:c.op==Operation::SetSelect?EntityKind::Select:EntityKind::Number;
+ if(c.op==Operation::SetLight){auto it=lights_.find(f.id);return f.kind==EntityKind::Light&&it!=lights_.end()&&it->second(c.light);}
+ const auto kind=c.op==Operation::SetSwitch?EntityKind::Switch:c.op==Operation::PressButton?EntityKind::Button:c.op==Operation::SetSelect?EntityKind::Select:c.op==Operation::SetCover?EntityKind::Cover:EntityKind::Number;
  if(f.kind!=kind)return false;
  auto it=actuators_.find(f.id);return it!=actuators_.end()&&it->second(c.argument);
 }
@@ -160,7 +208,7 @@ void LoraApiNode::setup(){
  nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READONLY,&h)==ESP_OK){uint32_t val=0;if(nvs_get_u32(h,"settings",&val)==ESP_OK){int32_t p=int32_t(val&255)-3;uint32_t t=val>>8;if(valid_operation(Operation::Power,p)&&p<=max_power_&&t>=MIN_INTERVAL&&t<=MAX_INTERVAL){power_=int8_t(p);interval_=t;}}nvs_close(h);}
  radio_->set_rx_start(true);radio_->set_pa_power(power_);radio_->configure();
  if(radio_->is_failed()){mark_failed();return;}
- next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.6.0-alpha7 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
+ next_snapshot_=millis()+15000;if(discovery_enabled_)restart_discovery(millis());ESP_LOGI(TAG,"Radio node 0.6.0-alpha9 ready, epoch %u, TX %d dBm, interval %u s",unsigned(boot_),int(power_),unsigned(interval_));
 }
 // Store interval and power together in one committed NVS value to avoid partially saved settings.
 bool LoraApiNode::save_settings(int8_t power,uint32_t interval){nvs_handle_t h;if(nvs_open("lap_node_cfg",NVS_READWRITE,&h)!=ESP_OK)return false;auto e=nvs_set_u32(h,"settings",(interval<<8)|uint32_t(int(power)+3));if(e==ESP_OK)e=nvs_commit(h);nvs_close(h);return e==ESP_OK;}
@@ -423,5 +471,5 @@ void LoraApiNode::loop(){
  if(!budget_.reserve(now,packet.size(),!discovery_enabled_||join_verified_)){ESP_LOGW(TAG,"Snapshot deferred: telemetry airtime limit or NVS unavailable");sending_=false;force_full_=true;next_snapshot_=now+interval_*1000u;return;}
  if(tx_.start(radio_,packet)){tx_kind_=TxKind::Snapshot;finish_tx();}else next_part_=now+100;
 }
-void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.6.0-alpha7: %s (%u entities), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s",discovery_enabled_?"enabled":"legacy",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str());}
+void LoraApiNode::dump_config(){ESP_LOGCONFIG(TAG,"LoRa API Node 0.6.0-alpha9: %s (%u entities), snapshot every %us, acknowledged; TX cap %d dBm, hardware ceiling %u dBm, duty budget %u ms/h",snapshot_.name.c_str(),unsigned(sources_.size()),unsigned(interval_),max_power_,unsigned(hardware_max_),unsigned(budget_.limit_ms));ESP_LOGCONFIG(TAG,"TX backend: %s; durable airtime",RadioTx::mode());ESP_LOGCONFIG(TAG,"Radio discovery: %s; mode %s; network %s",discovery_enabled_?"enabled":"legacy",scan_discovery_?"SCAN":"RENDEZVOUS",network_.c_str());}
 }

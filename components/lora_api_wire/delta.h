@@ -9,6 +9,7 @@ inline bool is_delta(const Bytes &b){return b.size()>=2&&b[0]==0&&b[1]==253;}
 inline bool state_equal(const Field &a,const Field &b){
  if(a.kind!=b.kind)return false;
  if(a.kind==EntityKind::Button)return true;
+ if(a.kind==EntityKind::Light)return a.light_state==b.light_state;
  if(a.kind==EntityKind::Text)return a.text_valid==b.text_valid&&(!a.text_valid||a.text==b.text);
  return std::isfinite(a.value)==std::isfinite(b.value)&&(!std::isfinite(a.value)||a.value==b.value);
 }

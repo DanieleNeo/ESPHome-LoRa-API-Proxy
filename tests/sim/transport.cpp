@@ -744,6 +744,29 @@ static void test_select_thresholds(const Key &key){
  Node bad;bad.set_auto_discovery(true);bad.export_actuator("mode");assert(!bad.prepare());
  App.selects.clear();App.sensors.clear();air.clear();std::cout<<"PASS: native Select control, lost receipt, local change, invalid option, changed option list rejection, numeric/GPS event thresholds\n";
 }
+static void test_light(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};drop_receipts=0;drop_all_receipts=false;
+ light::LightState lamp;lamp.object_id="lamp";lamp.name="Lamp";App.lights={&lamp};
+ sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");Node n;n.set_extended_catalog(true);n.export_actuator("lamp");n.init_auto(&nr,key);assert(!n.is_failed());
+ step(g,n,gr,nr,25000,key);assert(n.associated());auto &e=g.state().sensors[0];assert(e.kind==EntityKind::Light&&e.light_modes==std::vector<uint8_t>{35}&&e.value==0);
+ p::Bytes b;p::fixed_field(b,1,p::entity_key("lamp"));p::uint_field(b,2,1);p::uint_field(b,3,1);p::uint_field(b,4,1);p::float_field(b,5,.5);p::uint_field(b,6,1);p::float_field(b,7,1);p::float_field(b,8,.25);p::uint_field(b,14,1);p::uint_field(b,15,2000);drop_receipts=1;g.queue_command({32,b});step(g,n,gr,nr,15000,key);
+ assert(lamp.calls==1&&lamp.remote_values.on&&lamp.remote_values.brightness==.5f&&lamp.remote_values.g==.25f&&lamp.remote_values.b==0&&lamp.transition==2000);assert(e.light_state[2]==128&&e.light_state[5]==64&&e.value==1);
+ lamp.remote_values.brightness=.8f;step(g,n,gr,nr,15000,key);assert(e.light_state[2]==204);
+ b.clear();p::fixed_field(b,1,p::entity_key("lamp"));p::uint_field(b,12,1);p::float_field(b,13,300);g.queue_command({32,b});step(g,n,gr,nr,1000,key);assert(lamp.calls==1&&g.state().command_status=="Invalid actuator command");
+ App.lights.clear();air.clear();std::cout<<"PASS: native Light descriptor, atomic RGB brightness transition, lost receipt, local event, unsupported CT rejection\n";
+}
+static void test_cover(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};drop_receipts=0;drop_all_receipts=false;
+ cover::Cover blind;blind.object_id="blind";blind.name="Blind";App.covers={&blind};
+ sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");Node n;n.set_extended_catalog(true);n.export_actuator("blind");n.init_auto(&nr,key);assert(!n.is_failed());
+ step(g,n,gr,nr,25000,key);assert(n.associated());auto &e=g.state().sensors[0];assert(e.kind==EntityKind::Cover&&e.cover_traits==62&&e.value==pack24(0,100,0));
+ auto movement=[](float pos){p::Bytes b;p::fixed_field(b,1,p::entity_key("blind"));p::uint_field(b,4,1);p::float_field(b,5,pos);return p::Message{30,b};};
+ drop_receipts=1;g.queue_command(movement(.65f));step(g,n,gr,nr,15000,key);assert(blind.calls==1&&blind.position==.65f&&e.value==pack24(65,100,1));
+ blind.current_operation=cover::COVER_OPERATION_IDLE;step(g,n,gr,nr,15000,key);assert(e.value==pack24(65,100,0));
+ p::Bytes stop;p::fixed_field(stop,1,p::entity_key("blind"));p::uint_field(stop,8,1);g.queue_command(movement(.1f));g.queue_command(movement(.9f));g.queue_command({30,stop});step(g,n,gr,nr,15000,key);assert(blind.calls==2&&blind.stops==1&&blind.position==.65f);
+ blind.traits.pos=false;g.queue_command(movement(.2f));step(g,n,gr,nr,15000,key);assert(blind.calls==2);
+ App.covers.clear();air.clear();std::cout<<"PASS: Cover control, lost receipt, local motion state, STOP cancels queued movement, changed traits rejected\n";
+}
 static void test_wide_phy(const Key &key){
  nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};
  sensor::Sensor temp;temp.state=20;sx126x::SX126x gr,nr;Gateway g;Node n;g.set_policy(14,3600000,2);g.add_lab_channel(868300);g.add_lab_channel(865000);g.init(&gr,key,1);g.set_discovery(true,true,"home");n.add_lab_channel(868300);n.add_lab_channel(865000);n.init(&nr,key,&temp,true,"home","tracker",true);n.set_policy(14,3600000,10,22,2);
@@ -955,7 +978,7 @@ int main(){
  test_multi_restart_hint(key,false);test_multi_restart_hint(key,true);
  test_multi(key,false);test_multi(key,true);test_phy_migration(key);test_scan_profiles(key);
  test_transaction_restart(key,false,false);test_transaction_restart(key,false,true);test_transaction_restart(key,true,false);test_transaction_restart(key,true,true);
- test_auto_catalog(key);test_typed_catalog(key);test_lab_channels(key);test_actuators(key);test_extended_catalog(key);test_event_updates(key);test_delta_updates(key);test_select_thresholds(key);test_wide_phy(key);
+ test_auto_catalog(key);test_typed_catalog(key);test_lab_channels(key);test_actuators(key);test_extended_catalog(key);test_event_updates(key);test_delta_updates(key);test_select_thresholds(key);test_light(key);test_cover(key);test_wide_phy(key);
  std::cout<<"PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection\n";
  std::cout<<"PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend "<<RadioTx::mode()<<"\n";
 }

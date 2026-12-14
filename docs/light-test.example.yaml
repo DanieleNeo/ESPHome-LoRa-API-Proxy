@@ -1,0 +1,29 @@
+# Merge these top-level sections with the existing tracker YAML.
+# Template outputs only: no GPIOs or physical loads are driven.
+output:
+  - platform: template
+    id: test_light_red
+    type: float
+    write_action:
+      - lambda: 'ESP_LOGD("test_light", "Red: %.3f", state);'
+  - platform: template
+    id: test_light_green
+    type: float
+    write_action:
+      - lambda: 'ESP_LOGD("test_light", "Green: %.3f", state);'
+  - platform: template
+    id: test_light_blue
+    type: float
+    write_action:
+      - lambda: 'ESP_LOGD("test_light", "Blue: %.3f", state);'
+light:
+  - platform: rgb
+    id: test_light
+    name: Test Light
+    red: test_light_red
+    green: test_light_green
+    blue: test_light_blue
+    restore_mode: ALWAYS_OFF
+    default_transition_length: 1s
+# Add test_light to the EXISTING lora_api_node.export_actuators list.
+# Keep existing radio policy, catalog, event and delta settings.

@@ -74,3 +74,11 @@ Alpha4 adds change-triggered snapshots without a new wire encoding. Alpha5 adds 
 ## Alpha6 delta extension
 
 `00 FD` (authenticated associated data only) encodes the catalog fingerprint, previous acknowledged state sequence, 32-bit field bitmap and typed values in index order. See [delta format and recovery](delta-state-060-alpha6.md). Full descriptor and compact all-values encoding remain unchanged. The gateway checks exact baseline before state mutation and retains the reconstructed complete state.
+
+## Alpha8 Light extension
+
+See [native Light](native-light-060-alpha8.md) for kind 7, 12-byte typed state, mode traits, and operation 19 (74-byte standalone plaintext). Older catalogs and operations retain their original format.
+
+## Alpha9 Cover extension
+
+Kind 8, one-byte capability mask, three-byte typed state, operation 20 using the existing 28-byte actuator plaintext. See [native Cover](native-cover-060-alpha9.md) for precise layout and availability/STOP semantics. Previous kinds and operations retain wire layouts.

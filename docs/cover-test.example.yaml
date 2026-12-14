@@ -1,0 +1,19 @@
+# Merge this list into the existing cover: section, if any.
+# Virtual actuator: no motor, relay or GPIO. ESPHome estimates the position locally.
+cover:
+  - platform: time_based
+    id: test_cover
+    name: Test Cover
+    device_class: shutter
+    assumed_state: true
+    open_duration: 60s
+    close_duration: 60s
+    open_action:
+      - logger.log: "Remote test cover OPEN"
+    close_action:
+      - logger.log: "Remote test cover CLOSE"
+    stop_action:
+      - logger.log: "Remote test cover STOP"
+# Add test_cover to lora_api_node.export_actuators, preserving previous IDs.
+# For a more detailed motion test, temporarily set event_min_interval: 5
+# (only in RF conditions consistent with the configured radio policy).

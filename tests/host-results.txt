@@ -1,7 +1,4 @@
-0.6.0-alpha7 — actual host qualification output
-No ESPHome target build, physical RF or live HA validation.
-
-## Host C++ codec tests — completed
+=== host ===
 PASS: GNSS fix guard, codec, malformed/truncated data, duplicate IDs, header/nonce, reassembly, replay in RAM, timeout, API dispatch and framing
 PASS: mDNS record validation, publish, no duplicate, add/remove failure retry, DHCP/name change, service loss, offline/recovery (fake backend)
 PASS: profile bounds, encoding, local-only apply, failed backend, diagnostic IDs and availability
@@ -17,8 +14,10 @@ PASS: typed switch/button/number descriptors, stateless button, number traits an
 PASS: event comparator, unavailable states, defaults and wrap-safe scheduler\nPASS: extended descriptor, 32/1280 bounds, metadata round trip, legacy compatibility, fingerprint binding, truncation rejection, 8-part slow reassembly, idle expiry and native API metadata
 PASS: delta typed values, bit 31, invalid state, exact baseline and schema, malformed/truncated masks, no-op rejection and one-character legacy hostname
 PASS: Select descriptor/options, compact/delta, invalid option, schema binding, native API encoding, numeric and GPS thresholds
+PASS: Light descriptor, state, delta, schema, native API partial fields, atomic control, malformed data and capability validation
+PASS: Cover descriptor, state, delta, schema, native API commands, capability/range checks, malformed data
 
-## Transport simulation — legacy synchronous (completed; combined runner timed out before async finished)
+=== legacy ===
 PASS: expired idle airtime checkpoint; failed write retains safe debt; reboot after expiry
 PASS: control reserve, override expiry/default-off, persistent full accounting and fail-closed storage
 PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel verification receipt recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration
@@ -57,11 +56,13 @@ PASS: 32-entity extended descriptor over eight fragments, metadata, compact stat
 PASS: event snapshots, coalescing, rate limit, numeric opt-in and precision, text opt-in, invalid states, disable, airtime deferral and unknown ID rejection
 PASS: associated delta chain, lost ACK, unchanged state preservation, periodic full refresh, compatibility switch and orphan delta rejection/reassociation
 PASS: native Select control, lost receipt, local change, invalid option, changed option list rejection, numeric/GPS event thresholds
+PASS: native Light descriptor, atomic RGB brightness transition, lost receipt, local event, unsupported CT rejection
+PASS: Cover control, lost receipt, local motion state, STOP cancels queued movement, changed traits rejected
 PASS: extended narrow bandwidth/SF12 wide-band migrations, persisted codes, excessive airtime rejected and bootstrap restored
 PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend legacy synchronous
 
-## Transport simulation — native async (separate successful run)
+=== async ===
 PASS: expired idle airtime checkpoint; failed write retains safe debt; reboot after expiry
 PASS: control reserve, override expiry/default-off, persistent full accounting and fail-closed storage
 PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel verification receipt recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration
@@ -94,14 +95,28 @@ PASS: 32-entity extended descriptor over eight fragments, metadata, compact stat
 PASS: event snapshots, coalescing, rate limit, numeric opt-in and precision, text opt-in, invalid states, disable, airtime deferral and unknown ID rejection
 PASS: associated delta chain, lost ACK, unchanged state preservation, periodic full refresh, compatibility switch and orphan delta rejection/reassociation
 PASS: native Select control, lost receipt, local change, invalid option, changed option list rejection, numeric/GPS event thresholds
+PASS: native Light descriptor, atomic RGB brightness transition, lost receipt, local event, unsupported CT rejection
+PASS: Cover control, lost receipt, local motion state, STOP cancels queued movement, changed traits rejected
 PASS: extended narrow bandwidth/SF12 wide-band migrations, persisted codes, excessive airtime rejected and bootstrap restored
 PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend native async
 
-## Static distribution checks — completed
+=== dist ===
 PASS: proxy standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: tracker standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: no required packages; legacy package files still available
 PASS: standalone RX-only survey YAML remote/local parity, exclusive radio ownership, 141 bins and six chunks
 PASS: shared survey example uses identical gateway configuration, Wi-Fi/API/OTA and existing radio pins; no second SPI owner
 
+PASS: Cover example YAML syntax (not ESPHome validation)
+
+=== compression (synthetic payloads; not firmware compression) ===
+Synthetic codec fixtures; lengths include hypothetical 3-byte compressed envelope (codec ID + decoded length). No compression for raw fallback.
+Sample | raw | XZ | raw LZMA1 (4 KiB dict) | raw DEFLATE | LZ4 block | best candidate | raw airtime ms | best airtime ms
+tracker_descriptor | 292 | 279 | 214 | 211 | 246 | DEFLATE | 1867 | 1498
+tracker_full | 39 | 99 | 54 | 45 | 44 | raw | 442 | 442
+battery_delta | 18 | 79 | 30 | 22 | 23 | raw | 339 | 339
+gps_battery_delta | 26 | 87 | 39 | 30 | 31 | raw | 380 | 380
+32_descriptor | 1113 | 375 | 319 | 370 | 498 | LZMA1 | 6924 | 1990
+32_full_varied | 135 | 199 | 140 | 143 | 140 | raw | 872 | 872
+32_full_equal | 135 | 87 | 26 | 18 | 24 | DEFLATE | 872 | 339

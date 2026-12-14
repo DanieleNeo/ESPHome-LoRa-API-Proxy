@@ -51,6 +51,8 @@ struct Entity {
   lora_api_wire::EntityKind kind=lora_api_wire::EntityKind::Numeric;std::string text;bool text_valid=false;
   float minimum=0,maximum=0,step=0;
   std::vector<std::string> options;
+  uint8_t cover_traits=0;
+  std::vector<uint8_t> light_modes;std::array<uint8_t,12> light_state{};
   bool valid() const { return received && (kind==lora_api_wire::EntityKind::Text?text_valid:std::isfinite(value)); }
   void receive_text(const std::string &v,bool valid_text,uint32_t now){bool old=valid();dirty=dirty||old!=valid_text||(valid_text&&text!=v);received=true;text_valid=valid_text;text=v;last_rx=now;}
   void receive(float v,uint32_t now) {
@@ -97,9 +99,11 @@ struct Node {
     }
   }
 };
-inline Message hello(const Node &n) { Bytes b;uint_field(b,1,1);uint_field(b,2,15);str_field(b,3,"LoRa API Proxy 0.6.0-alpha7");str_field(b,4,n.name);return {2,std::move(b)}; }
-inline Message device_info(const Node &n) { Bytes b;str_field(b,2,n.name);str_field(b,3,n.mac);str_field(b,4,"2026.11.0");str_field(b,6,"LoRa remote node (proxy)");str_field(b,8,"loraproxy.virtual_node");str_field(b,9,"0.6.0-alpha7");str_field(b,12,"LoRa API Proxy");str_field(b,13,n.friendly);return {10,std::move(b)}; }
+inline Message hello(const Node &n) { Bytes b;uint_field(b,1,1);uint_field(b,2,15);str_field(b,3,"LoRa API Proxy 0.6.0-alpha9");str_field(b,4,n.name);return {2,std::move(b)}; }
+inline Message device_info(const Node &n) { Bytes b;str_field(b,2,n.name);str_field(b,3,n.mac);str_field(b,4,"2026.11.0");str_field(b,6,"LoRa remote node (proxy)");str_field(b,8,"loraproxy.virtual_node");str_field(b,9,"0.6.0-alpha9");str_field(b,12,"LoRa API Proxy");str_field(b,13,n.friendly);return {10,std::move(b)}; }
 inline Message sensor_info(const Entity &e) { Bytes b;str_field(b,1,e.id);fixed_field(b,2,e.key);str_field(b,3,e.name);
+ if(e.kind==lora_api_wire::EntityKind::Cover){using namespace lora_api_wire;auto t=e.cover_traits;uint_field(b,5,bool(t&COVER_ASSUMED));uint_field(b,6,bool(t&COVER_POSITION));uint_field(b,7,bool(t&COVER_TILT));str_field(b,8,e.device_class);if(!e.icon.empty())str_field(b,10,e.icon);if(e.category)uint_field(b,11,e.category);uint_field(b,12,bool(t&COVER_STOP));uint_field(b,14,bool(t&COVER_STOP_TILT));uint_field(b,15,bool(t&COVER_TOGGLE));return {13,std::move(b)};}
+ if(e.kind==lora_api_wire::EntityKind::Light){for(auto m:e.light_modes)uint_field(b,12,m);float_field(b,9,e.minimum);float_field(b,10,e.maximum);if(!e.icon.empty())str_field(b,14,e.icon);if(e.category)uint_field(b,15,e.category);return {15,std::move(b)};}
  if(e.kind==lora_api_wire::EntityKind::Select){if(!e.icon.empty())str_field(b,5,e.icon);for(const auto &o:e.options)str_field(b,6,o);if(e.category)uint_field(b,8,e.category);return {52,std::move(b)};}
  if(e.kind==lora_api_wire::EntityKind::Switch){if(!e.icon.empty())str_field(b,5,e.icon);if(e.category)uint_field(b,8,e.category);str_field(b,9,e.device_class);return {17,std::move(b)};}
  if(e.kind==lora_api_wire::EntityKind::Button){if(!e.icon.empty())str_field(b,5,e.icon);if(e.category)uint_field(b,7,e.category);str_field(b,8,e.device_class);return {61,std::move(b)};}
@@ -130,6 +134,40 @@ inline bool parse_command(const Message &m,uint32_t &key,float &value){
  }
  return got&&std::isfinite(value);
 }
+inline bool parse_cover_command(const Message &m,uint32_t &key,float &value){
+ using namespace lora_api_wire;if(m.type!=30)return false;key=0;uint16_t seen=0;size_t p=0;uint8_t flags=0,legacy=0;bool has_legacy=false;float pos=0,tilt=0;
+ while(p<m.data.size()){
+  uint64_t tag;if(!read_varint(m.data,p,tag)||!(tag>>3)||tag>>3>11)return false;
+  unsigned f=tag>>3,w=tag&7;if(seen&(1u<<f))return false;seen|=1u<<f;
+  if(f==1||f==5||f==7){if(w!=5||m.data.size()-p<4)return false;if(f==1)key=get32(m.data.data()+p);else (f==5?pos:tilt)=get_float(m.data.data()+p);p+=4;continue;}
+  uint64_t x;if(w!=0||!read_varint(m.data,p,x))return false;
+  if(f==3){if(x>2)return false;legacy=uint8_t(x);continue;}if(x>1)return false;
+  if(f==9){if(x)return false;continue;}
+  if(f==2)has_legacy=x;else if(x){if(f==4)flags|=CV_POSITION;else if(f==6)flags|=CV_TILT;else if(f==8)flags|=CV_STOP;else if(f==10)flags|=CV_STOP_TILT;else if(f==11)flags|=CV_TOGGLE;else return false;}
+ }
+ if(!(seen&2)||!key)return false;
+ if(has_legacy){if(flags)return false;if(legacy==2)flags=CV_STOP;else {flags=CV_POSITION;pos=legacy==0?1:0;}}
+ auto a=(flags&CV_POSITION)?cover_percent(pos):0;auto b=(flags&CV_TILT)?cover_percent(tilt):0;
+ if(a==255||b==255)return false;
+ value=pack24(flags,a,b);return valid_cover_command(value);
+}
+inline bool parse_light_command(const Message &m,uint32_t &key,lora_api_wire::LightCommand &l){
+ if(m.type!=32)return false;
+ l={};key=0;size_t p=0;uint32_t seen=0;bool got=false;
+ while(p<m.data.size()){
+  uint64_t tag;if(!read_varint(m.data,p,tag)||tag>>3>28||!(tag>>3))return false;
+  unsigned f=tag>>3,w=tag&7;if(seen&(1u<<f))return false;seen|=1u<<f;
+  if(f==1){if(w!=5||m.data.size()-p<4)return false;for(unsigned i=0;i<4;i++)key|=uint32_t(m.data[p++])<<(8*i);got=true;continue;}
+  int ix=-1;switch(f){case 5:ix=0;break;case 7:ix=1;break;case 8:ix=2;break;case 9:ix=3;break;case 11:ix=4;break;case 13:ix=5;break;case 21:ix=6;break;case 25:ix=7;break;case 27:ix=8;break;default:break;}
+  if(ix>=0){if(w!=5||m.data.size()-p<4)return false;l.v[ix]=lora_api_wire::get_float(m.data.data()+p);p+=4;continue;}
+  if(f==19){uint64_t len;if(w!=2||!read_varint(m.data,p,len)||len>m.data.size()-p)return false;if(len!=0)return false;continue;}
+  uint64_t x;if(w!=0||!read_varint(m.data,p,x))return false;
+  int flag=-1;switch(f){case 2:flag=0;break;case 4:flag=1;break;case 6:flag=2;break;case 10:flag=3;break;case 12:flag=4;break;case 14:flag=5;break;case 20:flag=6;break;case 22:flag=7;break;case 24:flag=8;break;case 26:flag=9;break;default:break;}
+  if(flag>=0){if(x>1)return false;if(x)l.flags|=1u<<flag;continue;}
+  if(f==3){if(x>1)return false;l.on=uint8_t(x);}else if(f==15){if(x>3600000)return false;l.transition=uint32_t(x);}else if(f==23){if(x>255)return false;l.mode=uint8_t(x);}else if(f==16||f==17||f==18||f==28){if(x)return false;}else return false;
+ }
+ return got&&lora_api_wire::basic_light_command(l);
+}
 inline bool parse_select_command(const Message &m,uint32_t &key,std::string &option){
  if(m.type!=54)return false;
  size_t pos=0;bool got_key=false,got_option=false;key=0;option.clear();
@@ -142,14 +180,19 @@ inline bool parse_select_command(const Message &m,uint32_t &key,std::string &opt
  return got_key&&got_option&&lora_api_wire::valid_text(option);
 }
 inline Messages entities(const Node &n) {Messages m;for(const auto &e:n.sensors)m.push_back(sensor_info(e));if(n.bidirectional){m.push_back(number_info(n.power,-3,n.max_power,1));m.push_back(number_info(n.interval,60,600,1));m.push_back(button_info());if(n.immediate){m.push_back(ping_info());m.push_back(sensor_info(n.command_rtt));if(n.airtime){for(auto *e:{&n.airtime_used,&n.airtime_limit,&n.airtime_wait,&n.airtime_override})m.push_back(sensor_info(*e));if(n.lab_override_allowed){m.push_back(lab_button(true));m.push_back(lab_button(false));}}}m.push_back(command_info());}m.push_back({19,{}});return m;}
+// CoverStateResponse has no missing_state flag. HA rounds position/tilt;
+// do not send NaN or fabricate a position for an unavailable cover.
+inline bool cover_available(const Entity &e){using namespace lora_api_wire;uint8_t p,t,o;return e.valid()&&cover_state(e.value,p,t,o)&&p<=100&&(!(e.cover_traits&COVER_TILT)||t<=100);}
 inline Message sensor_state(const Entity &e) {Bytes b;fixed_field(b,1,e.key);
+ if(e.kind==lora_api_wire::EntityKind::Cover){using namespace lora_api_wire;uint8_t p=255,t=255,o=0;if(e.valid())cover_state(e.value,p,t,o);if(p!=255)uint_field(b,2,p==0);float_field(b,3,p==255?NAN:p/100.0f);float_field(b,4,t==255?0.0f:t/100.0f);uint_field(b,5,o);return {22,std::move(b)};}
+ if(e.kind==lora_api_wire::EntityKind::Light){const auto &s=e.light_state;uint_field(b,2,e.valid()&&s[1]);uint_field(b,11,s[0]);float_field(b,3,s[2]/255.0f);float_field(b,10,s[3]/255.0f);for(unsigned i=0;i<4;++i)float_field(b,4+i,s[4+i]/255.0f);float_field(b,8,float(uint16_t(s[10])|(uint16_t(s[11])<<8)));float_field(b,12,s[8]/255.0f);float_field(b,13,s[9]/255.0f);return {24,std::move(b)};}
  if(e.kind==lora_api_wire::EntityKind::Select){if(e.valid()&&lora_api_wire::select_allowed(e.value,e.options.size()))str_field(b,2,e.options[size_t(e.value)]);else uint_field(b,3,1);return {53,std::move(b)};}
  if(e.kind==lora_api_wire::EntityKind::Switch){if(e.valid())uint_field(b,2,e.value!=0);else uint_field(b,4,1);return {26,std::move(b)};}
  if(e.kind==lora_api_wire::EntityKind::Number){if(e.valid())float_field(b,2,e.value);else uint_field(b,3,1);return {50,std::move(b)};}
  if(e.kind==lora_api_wire::EntityKind::Binary){if(e.valid())uint_field(b,2,e.value!=0);else uint_field(b,3,1);return {21,std::move(b)};}
  if(e.kind==lora_api_wire::EntityKind::Text){if(e.valid())str_field(b,2,e.text);else uint_field(b,3,1);return {27,std::move(b)};}
  if(e.valid())float_field(b,2,e.value);else uint_field(b,3,1);return {25,std::move(b)};}
-inline Messages states(const Node &n) {Messages m;for(const auto &e:n.sensors)if(e.kind!=lora_api_wire::EntityKind::Button)m.push_back(sensor_state(e));if(n.bidirectional){m.push_back(number_state(n.power));m.push_back(number_state(n.interval));m.push_back(command_state(n));if(n.immediate){m.push_back(sensor_state(n.command_rtt));if(n.airtime)for(auto *e:{&n.airtime_used,&n.airtime_limit,&n.airtime_wait,&n.airtime_override})m.push_back(sensor_state(*e));}}return m;}
+inline Messages states(const Node &n) {Messages m;for(const auto &e:n.sensors)if(e.kind!=lora_api_wire::EntityKind::Button&&(e.kind!=lora_api_wire::EntityKind::Cover||cover_available(e)))m.push_back(sensor_state(e));if(n.bidirectional){m.push_back(number_state(n.power));m.push_back(number_state(n.interval));m.push_back(command_state(n));if(n.immediate){m.push_back(sensor_state(n.command_rtt));if(n.airtime)for(auto *e:{&n.airtime_used,&n.airtime_limit,&n.airtime_wait,&n.airtime_override})m.push_back(sensor_state(*e));}}return m;}
 struct SessionState {bool greeted=false, subscribed=false, closing=false;};
 struct Result {Messages replies;bool valid=true;};
 inline Result dispatch(Node &n,SessionState &s,const Message &msg) {

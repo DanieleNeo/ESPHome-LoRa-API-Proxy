@@ -3,11 +3,12 @@
 namespace esphome::lora_api_node {
 inline bool event_default(lora_api_wire::EntityKind kind) {
  using K=lora_api_wire::EntityKind;
- return kind==K::Binary||kind==K::Switch||kind==K::Number||kind==K::Select;
+ return kind==K::Binary||kind==K::Switch||kind==K::Number||kind==K::Select||kind==K::Light||kind==K::Cover;
 }
 inline bool event_state_changed(const lora_api_wire::Field &previous,const lora_api_wire::Field &current) {
  using K=lora_api_wire::EntityKind;
  if(previous.kind==K::Button)return false;
+ if(previous.kind==K::Light)return previous.light_state!=current.light_state;
  if(previous.kind==K::Text)return previous.text_valid!=current.text_valid||(previous.text_valid&&previous.text!=current.text);
  bool a=std::isfinite(previous.value),b=std::isfinite(current.value);
  if(a!=b)return true;

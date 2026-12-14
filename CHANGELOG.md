@@ -1,3 +1,15 @@
+# 0.6.0-alpha9 — Native Cover entities
+
+- Extended Cover catalog, compact position/tilt/motion state, native commands and ordinary delta/event transport.
+- Bounded per-peer STOP queue priority and conservative cancellation of pending motion; no guaranteed emergency stop.
+- Host-only compression benchmark and architecture study; operational wire compression not implemented. See `docs/native-cover-060-alpha9.md` and `docs/entity-abstraction-compression-060-alpha9.md`.
+
+# 0.6.0-alpha8 — Native Light entities
+
+- Extended Light catalog, native API messages, 12-byte target state, delta/event support and atomic authenticated commands.
+- Optional transition, capability/range validation, no flash/effects. Existing radio policy and prior wire layouts retained.
+- See `docs/native-light-060-alpha8.md` and `tests/host-results.txt`.
+
 # 0.6.0-alpha7 — Native Select and movement-aware telemetry
 
 - Native Select discovery, ordered option metadata, one-byte radio state, schema-bound authorized option commands and default event updates. Reject unsupported legacy catalogs, invalid options and runtime option-list changes.

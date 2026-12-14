@@ -31,8 +31,12 @@
 - 0.6.0-alpha4: change-triggered state snapshots, bounded coalescing, opt-in numeric/text triggers and authorization diagnostics; unchanged wire format. Host tests and both simulated transport backends passed; user confirmed hardware operation. See [alpha4](event-updates-060-alpha4.md).
 - 0.6.0-alpha5: extended 32-entity / 1280-byte catalog, native icon/category/state class, eight-fragment bounded reassembly and compatibility fallback. See [alpha5](extended-catalog-060-alpha5.md). User confirmed hardware operation.
 - 0.6.0-alpha6: authenticated per-entity delta updates on change, exact acknowledged baseline, periodic full-state refresh and descriptor recovery. See [alpha6](delta-state-060-alpha6.md). Target and RF qualification pending.
-- 0.6.0-alpha7: native authorized Select, numeric event thresholds and GPS movement threshold; host qualification, target/RF/HA qualification pending. See [alpha7](select-thresholds-060-alpha7.md).
-- 0.6.x: additional writable types; evaluate Light, Cover and Climate separately.
+- 0.6.0-alpha7: native authorized Select, numeric event thresholds and GPS movement threshold; host qualification, user reported operation OK. See [alpha7](select-thresholds-060-alpha7.md).
+- 0.6.0-alpha8: native Light, mode traits, compact target state, atomic commands and local transitions; target qualification pending. See [alpha8](native-light-060-alpha8.md).
+- 0.6.0-alpha9: native Cover, compact state, queued STOP priority; host qualification, physical validation pending. See [alpha9](native-cover-060-alpha9.md).
+- 0.6.0-alpha10: native Climate.
+- 0.6.0-alpha11 (proposed): entity adapter registry and schema-driven serialization refactoring, backward compatibility qualification.
+- 0.6.x (proposed): adaptive compression and embedded codec benchmarking; see [design study](entity-abstraction-compression-060-alpha9.md), then further entity families.
 - 0.7.0: distributed site survey and channel recommendations, multi-node scaling and qualification, per-node credentials, airtime budget, adaptive power and more efficient metadata/state updates.
 - 0.8.x / after reliable bidirectional transport: radio firmware transfer with resumable chunks, signature verification, inactive OTA partition, rollback and power/airtime safeguards. Prototype a native OTA ingress separately; never pretend the remote flash succeeded before confirmation.
 - 1.0.0: end-to-end stability and deployment qualification.

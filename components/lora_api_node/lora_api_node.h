@@ -19,6 +19,12 @@ namespace esphome::sensor {class Sensor;}
 #ifdef USE_BUTTON
 #include "esphome/components/button/button.h"
 #endif
+#ifdef USE_COVER
+#include "esphome/components/cover/cover.h"
+#endif
+#ifdef USE_LIGHT
+#include "esphome/components/light/light_state.h"
+#endif
 #ifdef USE_SELECT
 #include "esphome/components/select/select.h"
 #endif
@@ -83,6 +89,7 @@ class LoraApiNode : public Component {
   bool auto_discovery_=false,nmea_fix_guard_=true;
   std::vector<sensor::Sensor*> excluded_;std::vector<std::string> excluded_ids_,actuator_ids_;
   std::map<std::string,std::function<bool(float)>> actuators_;
+  std::map<std::string,std::function<bool(const lora_api_wire::LightCommand &)>> lights_;
   bool execute_actuator(const lora_api_wire::Control &c);
   enum class TxKind { None, Snapshot, Receipt, CommandReceipt, JoinRequest, JoinConfirm };
   TxKind tx_kind_=TxKind::None;

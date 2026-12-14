@@ -1,4 +1,6 @@
-# ESPHome LoRa API Proxy — 0.6.0-alpha7
+# ESPHome LoRa API Proxy — 0.6.0-alpha9
+
+0.6.0-alpha9 adds authorized native Cover entities, three-byte state, position/tilt and prioritized queued STOP. Gateway-first upgrade; see [native Cover](docs/native-cover-060-alpha9.md) and [entity abstraction and compression study](docs/entity-abstraction-compression-060-alpha9.md). Remote STOP is not an emergency stop.
 
 0.6.0-alpha7 adds authorized native Select entities and optional per-sensor numeric / paired GPS distance thresholds for early updates. Existing catalogs without Select remain compatible; upgrade the gateway first. See [Select and event thresholds](docs/select-thresholds-060-alpha7.md).
 
