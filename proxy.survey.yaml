@@ -76,7 +76,7 @@ lora_api_gateway:
   radio_discovery: true
   discovery_mode: RENDEZVOUS  # Or SCAN on both gateway and node.
   network_id: home
-  require_association: false
+  require_association: true
   id: virtual_gateway
   radio_policy: *gateway_rf_policy
   radio_id: sx1262_hw

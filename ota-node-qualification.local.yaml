@@ -1,0 +1,24 @@
+# BUILD ONLY. Never flash this qualification configuration.
+packages:
+  base: !include tracker.local.yaml
+esphome:
+  name: lap-ota-node-test
+esp32:
+  flash_size: 4MB
+  partitions: docs/ota-partitions-node-4m.csv
+  framework:
+    sdkconfig_options:
+      # Legacy and current IDF spellings; final SDK config must pass C++ guard.
+      CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE: "y"
+      CONFIG_BOOTLOADER_APP_ROLLBACK: "y"
+      CONFIG_BOOTLOADER_APP_ROLLBACK_CONFIRM_BY_APP: "y"
+      CONFIG_BOOTLOADER_APP_ROLLBACK_CONFIRM_ON_STARTUP: "n"
+      CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK: "n"
+lora_api_node:
+  ota_radio_key: !secret lap_test_node_key
+  ota_deployment:
+    board: esp32-s3-devkitc-1
+    public_key: !secret lap_test_signing_public
+    minimum_release: 1
+    health_check: !lambda |-
+      return false;

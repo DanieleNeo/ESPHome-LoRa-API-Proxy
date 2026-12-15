@@ -117,6 +117,16 @@ void GatewaySurvey::publish_performance(){
 }
 void GatewaySurvey::publish_frame(){
  if(latest_.empty())return;
+ // Import only complete compatible monitor frames; never interpolate missing centres.
+ if(gateway_&&monitor_samples_==8&&threshold_==190&&bandwidth_==1&&step_){
+   lora_api_gateway::RfAggregation::Bins data{};bool complete=true;
+   for(size_t i=0;i<lora_api_wire::OPERATING_CHANNELS.size();++i){auto f=lora_api_wire::OPERATING_CHANNELS[i];
+     if(f<first_||(f-first_)%step_||(f-first_)/step_>=latest_.size()){complete=false;break;}
+     const auto &b=latest_[(f-first_)/step_];data[i*4]=b.mean;data[i*4+1]=b.peak;data[i*4+2]=b.floor;data[i*4+3]=b.occupancy;
+   }
+   if(complete)gateway_->record_local_rf(data,millis());
+ }
+
  if(++seq_==0)++seq_;
  for(unsigned i=0;i<chunks_.size();++i)if(chunks_[i])chunks_[i]->publish_state(encode_chunk(boot_,seq_,first_,step_,latest_,i));
  for(unsigned i=0;i<hold_chunks_.size();++i)if(hold_chunks_[i])hold_chunks_[i]->publish_state(fast_survey::encode_hold(boot_,seq_,first_,step_,hold_,i));

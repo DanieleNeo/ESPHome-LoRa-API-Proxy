@@ -1,0 +1,53 @@
+# Merge these entries into the existing sensor and climate lists.
+# No GPIO, relay, compressor or heating equipment is controlled.
+# Add test_climate_heat and test_climate_dual to lora_api_node.export_actuators.
+sensor:
+  - platform: template
+    id: climate_test_temperature
+    internal: true
+    update_interval: 5s
+    lambda: return 20.0f;
+climate:
+  - platform: thermostat
+    id: test_climate_heat
+    name: Test Climate Heat
+    sensor: climate_test_temperature
+    min_heating_off_time: 5s
+    min_heating_run_time: 5s
+    min_idle_time: 5s
+    heat_action:
+      - logger.log: "Virtual climate: HEATING"
+    idle_action:
+      - logger.log: "Virtual climate: IDLE/OFF"
+    default_preset: Home
+    preset:
+      - name: Home
+        default_target_temperature_low: 21 °C
+    visual:
+      min_temperature: 10 °C
+      max_temperature: 30 °C
+      temperature_step: 0.5 °C
+  - platform: thermostat
+    id: test_climate_dual
+    name: Test Climate Dual
+    sensor: climate_test_temperature
+    min_heating_off_time: 5s
+    min_heating_run_time: 5s
+    min_cooling_off_time: 5s
+    min_cooling_run_time: 5s
+    min_idle_time: 5s
+    heat_action:
+      - logger.log: "Virtual dual climate: HEATING"
+    cool_action:
+      - logger.log: "Virtual dual climate: COOLING"
+    idle_action:
+      - logger.log: "Virtual dual climate: IDLE/OFF"
+    default_preset: Home
+    preset:
+      - name: Home
+        default_target_temperature_low: 19 °C
+        default_target_temperature_high: 24 °C
+    visual:
+      min_temperature: 10 °C
+      max_temperature: 30 °C
+      temperature_step: 0.5 °C

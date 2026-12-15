@@ -1,0 +1,19 @@
+GCC 14.2.0, -O2, x86_64 Linux. Timings median of 5 runs; requested heap bytes, excludes allocator overhead.
+alpha14
+case,iterations,allocations,allocated_bytes,peak_extra_bytes,retained_extra_bytes,elapsed_us
+fingerprint32,10000,450000,168980000,15736,0,75749
+fingerprint_mixed,10000,430000,108010000,9707,0,49618
+decode32,1000,38000,22712000,16832,0,5804
+delta32,1000,144000,61255000,15764,0,23591
+assembly8x8,1,96,28616,11336,9416,3
+sizeof_Assembly,232
+eight_descriptors,1,304,181696,90304,83968,104
+alpha15
+case,iterations,allocations,allocated_bytes,peak_extra_bytes,retained_extra_bytes,elapsed_us
+fingerprint32,10000,120000,43540000,3256,0,45784
+fingerprint_mixed,10000,110000,21860000,1632,0,25329
+decode32,1000,1000,10496000,10496,0,4196
+delta32,1000,45000,23623000,10524,0,14890
+assembly8x8,1,8,10240,1280,0,1
+sizeof_Assembly,72
+eight_descriptors,1,8,83968,83968,83968,98

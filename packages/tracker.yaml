@@ -106,6 +106,10 @@ sensor:
     filters:
       - multiply: 4.8837
 lora_api_node:
+  # Optional short receive-only survey (legacy synchronous SX126x only).
+  # remote_passive_survey:
+  #   busy_gpio: 13
+  #   dio1_gpio: 14
   # Discover an authenticated gateway on the shared bootstrap PHY.
   radio_discovery: true
   discovery_mode: RENDEZVOUS  # Or SCAN on both gateway and node.

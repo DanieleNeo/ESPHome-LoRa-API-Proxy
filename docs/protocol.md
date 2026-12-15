@@ -1,4 +1,12 @@
-# Radio protocol L/1 and virtual API
+# Radio protocol and virtual API — 0.6.0-RC1
+
+## Current operational profile
+
+Use authenticated discovery (v3) and session-bound data (v4), with separate keys for v2 control traffic. Maximum physical packet 194 bytes; up to eight 160-byte fragments, 32 entities and 1280 bytes of uncompressed descriptor. Current descriptor marker `00 FE`, current delta `00 FA`, optional compression `00 FC`; sparse composite command marker `03`. See the alpha12–alpha14 sections for precise details. RC1 adds no new wire layout. Replay watermarks and airtime are durable. Strict association is the default; old non-associated data is not admitted in this profile. Historical sections below describe protocol evolution, not alternate recommended deployments. Incomplete reassembly buffers are reclaimed on timeout. A completed snapshot whose persistence fails is not published and can be retried.
+
+**Security boundary:** the configured RF root is a shared network credential, not an individual device trust boundary. Per-session keys bind full MACs and fresh challenges; compromised root credentials permit impersonation. Do not reset NVS epochs without rotating the affected keys. Per-node credentials remain planned.
+
+## Historical L/1 description
 
 ## Radio packet
 
@@ -82,3 +90,44 @@ See [native Light](native-light-060-alpha8.md) for kind 7, 12-byte typed state, 
 ## Alpha9 Cover extension
 
 Kind 8, one-byte capability mask, three-byte typed state, operation 20 using the existing 28-byte actuator plaintext. See [native Cover](native-cover-060-alpha9.md) for precise layout and availability/STOP semantics. Previous kinds and operations retain wire layouts.
+
+### Climate entities (0.6.0-alpha10)
+
+Extended kind 9, 19-byte trait metadata, 14-byte state, operation 21 (42-byte actuator plaintext). Native API IDs 46/47/48. See [native Climate](native-climate-060-alpha10.md) for layouts and capability validation.
+
+### Entity engine (0.6.0-alpha11)
+
+No new wire format. The compile-time registry declares the existing state and trait encoding and operation IDs, and the same descriptor/full/delta codec paths consume it. The node binds readers and command callbacks to the frozen ordered catalog. See [entity engine](entity-engine-060-alpha11.md). Alpha10 golden records cover the existing legacy and extended layouts; the protocol version and authenticated frame layout are unchanged.
+
+### Protocol optimization (0.6.0-alpha12, historical)
+
+The historical `00 FD` delta is replaced by `00 FB` with a 1–4 byte catalog-sized bitmap. `00 FC` introduces bounded adaptive LZSS compression of associated snapshot plaintext, selected by modeled airtime and decoded after fragment authentication/reassembly. The outer RF header and security invariants are unchanged. See [alpha12 wire details](adaptive-compression-060-alpha12.md). Older delta descriptions above are historical; mixed versions are not supported as a deployment requirement.
+
+### Generic property serialization (0.6.0-alpha13)
+
+`00 FA` replaces `00 FB`; the catalog bitmap is unchanged but composite values have a nested property bitmap followed by changed canonical property bytes. Light uses 2 mask bytes; Cover and Climate 1. Scalar encoding and full snapshots remain unchanged. Composite Light/Climate commands use plaintext marker `03` with a sparse flag-ordered property body; ordinary commands retain marker `01`. The RF header, keys and security invariants are unchanged. Prior delta and composite-command layouts are not accepted. See [current wire details](generic-properties-060-alpha13.md).
+
+
+### Additional actuators (0.6.0-alpha14)
+
+Fan (kind 10, operation 22), Lock (11, 23), Valve (12, 24) use existing authenticated descriptor/compact/delta formats and the 28-byte control payload. Fan state is flags + LE16 speed; Lock state is a one-byte native enum; Valve state is integer percent + operation. Fan and Valve use the generic property codec; see [wire layouts and limitations](additional-actuators-060-alpha14.md). No RF header or NVS change.
+
+## 0.7.0-alpha2 passive survey extension
+
+Immediate operation 25 (`PassiveSurvey`, value 0) uses the existing authenticated 20-byte control payload. Optional capability byte 1 after the 46-byte extended receipt; byte 3 signals exactly 40 appended bytes of fixed-order RSSI measurements. A successful 87-byte plaintext receipt is 121 bytes on RF. Only the matching associated command accepts the report; raw receive scan takes place before LoRa restore, and a cached receipt is replayed for command retry without repeating the sweep. See [remote passive survey](remote-passive-survey-070-alpha2.md) for the centre order, interpretation and failure behaviour.
+
+## 0.7.0-alpha3 gateway-side aggregation
+
+No change to the alpha2 radio protocol. Successful correlated authenticated passive reports feed a volatile bounded history. A LAN-only native diagnostic text sensor publishes the aggregate; see [RF aggregation](rf-aggregation-070-alpha3.md) for its `v1` report format and freshness/coverage rules.
+
+## 0.7.0-alpha6 temporary TX power trial
+
+Standalone operation 26 (`PowerTrial`) uses the existing 20-byte control layout with sequence zero and signed target power in dBm. The node only accepts a reduction of 1–2 dB, in local bounds, with the opt-in flag and verified association, idle transport and no conflicting operation. The gateway proposes 2 dB reductions. Receipt byte 33 uses bits 2 (capable) and 3 (trial active); bit 3 without bit 2 is invalid. No frame growth. The 180 s lease begins at successful application, is not renewed by duplicate requests and expires locally even without downlink; rollback is performed at the next safe driver opportunity. No new NVS key or persisted reduced value. See [power trial](adaptive-power-070-alpha6.md).
+
+### 0.7.0-alpha8 — coordinated recommendation-driven trials
+
+No frame or NVS layout change. An opt-in gateway may select a current recommendation on explicit request and run the existing group transaction. Repeating VERIFY with a fresh authenticated command sequence and the same transaction token is already supported by the node. Two complete rounds, unchanged power and finite bidirectional SNR with a 6 dB observed margin are required before the durable decision. Missing/weak/retried evidence triggers existing pre-commit recovery. After durable commit, finalization failure is reconciled, not rolled back. See [coordinated network](coordinated-network-070-alpha8.md).
+
+### 0.7.0-RC1 — migration consolidation
+
+Manual and adaptive migration share a conservative wrap-safe lease reserve starting at the gateway COMMIT phase. Before a durable preference write, a complete FINALIZE phase must still fit within the earliest possible member lease. Manual migration refuses to interrupt a running link survey. A node receiving an authenticated command after its committed lease expires restarts discovery before the response cache or command dispatcher is consulted. A missing FINALIZE after the durable gateway decision does not revert that decision; peers rejoin on the selected PHY. No new wire or NVS schema.

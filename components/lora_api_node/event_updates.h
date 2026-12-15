@@ -1,23 +1,11 @@
 #pragma once
-#include "../lora_api_wire/wire.h"
+#include "../lora_api_wire/entity_schema.h"
 namespace esphome::lora_api_node {
 inline bool event_default(lora_api_wire::EntityKind kind) {
- using K=lora_api_wire::EntityKind;
- return kind==K::Binary||kind==K::Switch||kind==K::Number||kind==K::Select||kind==K::Light||kind==K::Cover;
+ const auto *schema=lora_api_wire::entity_schema(kind);return schema&&schema->event_default;
 }
 inline bool event_state_changed(const lora_api_wire::Field &previous,const lora_api_wire::Field &current) {
- using K=lora_api_wire::EntityKind;
- if(previous.kind==K::Button)return false;
- if(previous.kind==K::Light)return previous.light_state!=current.light_state;
- if(previous.kind==K::Text)return previous.text_valid!=current.text_valid||(previous.text_valid&&previous.text!=current.text);
- bool a=std::isfinite(previous.value),b=std::isfinite(current.value);
- if(a!=b)return true;
- if(!a)return false;
- if(previous.kind==K::Numeric){
-  const double scale=std::pow(10.0,previous.decimals);
-  return std::round(double(previous.value)*scale)!=std::round(double(current.value)*scale);
- }
- return previous.value!=current.value;
+ return !lora_api_wire::entity_state_equal(previous,current,true);
 }
 inline bool threshold_changed(const lora_api_wire::Field &a,const lora_api_wire::Field &b,float threshold){
  if(!std::isfinite(a.value)||!std::isfinite(b.value))return std::isfinite(a.value)!=std::isfinite(b.value);

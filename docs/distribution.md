@@ -1,8 +1,8 @@
-# Git distribution 0.3.0
+# Git distribution — 0.6.0-RC1
 
-> Current release: [0.6.0-alpha6](delta-state-060-alpha6.md).
+> Current development candidate: [0.6.0-RC1](consolidation-060-rc1.md).
 
-> Upgrade the gateway first, then the nodes; preserve NVS, secrets and the operating PHY.
+> Upgrade gateway and all nodes in the same maintenance session; no mixed-version operation is supported. Preserve NVS, secrets and the operating PHY. Set `require_association: true` on the gateway and `radio_discovery: true` on every node. The previous explicit `require_association: false` overrides the new default, so review existing device YAML. Do not erase epoch NVS while reusing RF keys.
 
 The repository supplies reusable external components, not mandatory firmware packages. The two root YAML examples are complete and editable; only `external_components` points to Git. `proxy.local.yaml` and `tracker.local.yaml` use the same firmware configuration with local components. Existing package files remain for users who choose to import them; they are not required and are not the canonical examples.
 

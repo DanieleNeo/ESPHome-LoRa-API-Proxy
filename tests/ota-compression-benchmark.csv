@@ -1,0 +1,13 @@
+dataset,algorithm,original_bytes,payload_bytes,package_bytes,package_pct,compressed_sectors,encode_ms_host
+host_cpp_elf,LZ4-HC12,72200,45086,45188,62.587,18,3.1
+host_cpp_elf,DEFLATE-9,72200,35944,36046,49.925,18,7.1
+host_cpp_elf,LZMA2-4KiB,72200,33420,33522,46.429,18,10.8
+host_cpp_elf,Zstd-19,72200,34840,34942,48.396,18,20.0
+synthetic_mixed,LZ4-HC12,1048613,386213,387510,36.955,192,21.0
+synthetic_mixed,DEFLATE-9,1048613,304523,305820,29.164,192,15.2
+synthetic_mixed,LZMA2-4KiB,1048613,294731,296028,28.23,192,324.0
+synthetic_mixed,Zstd-19,1048613,292325,293622,28.001,192,226.3
+synthetic_random,LZ4-HC12,1048576,1048576,1049868,100.123,0,6.2
+synthetic_random,DEFLATE-9,1048576,1048576,1049868,100.123,0,18.4
+synthetic_random,LZMA2-4KiB,1048576,1048576,1049868,100.123,0,103.1
+synthetic_random,Zstd-19,1048576,1048576,1049868,100.123,0,45.0

@@ -31,6 +31,9 @@ def policy_error(p):
         return 'Operating channels must be unique qualified kHz values and include bootstrap 868300'
     if not math.isfinite(p['antenna_net_gain_dbd']) or not math.isfinite(p['duty_cycle_percent']):
         return 'RF policy values must be finite'
+    fast=p.get('fast_high_band_duty_cycle_percent',0)
+    if not math.isfinite(fast) or fast<0 or fast>10 or (fast and (p['profile']!='EU868' or fast<p['duty_cycle_percent'] or 869525 not in channels)):
+        return 'FAST high-band duty requires EU868, 869525 in the allowlist and an explicit ceiling between ordinary duty and 10%'
     if p['max_tx_power'] > p['hardware_max_tx_power']:
         return 'TX limit exceeds configured hardware capability'
     if p.get('allow_lab_airtime_override', False) and p['profile'] != 'LABORATORY':

@@ -1,0 +1,12 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+const ctx=vm.createContext({HTMLElement:class{},customElements:{get(){},define(){}}});
+vm.runInContext(fs.readFileSync(require('path').join(__dirname,'../frontend/lora-spectrum-card.js'),'utf8'),ctx);
+const mac='02:00:00:00:00:01',job=ctx.otaJob('Staged - not installed | '+mac+' | release 9007199254740993');
+assert.equal(job.release,'9007199254740993');assert.equal(job.state,'Staged');assert(!ctx.otaJob('Staged - not installed'));assert(!ctx.otaJob('Empty | '+mac+' | release 1'));assert(!ctx.otaJob('Running | '+mac+' | release 1 | Checking installed proof'));
+assert.equal(ctx.otaProgress('4096 / 8192 B committed',ctx.otaJob('Running | '+mac+' | release 1')).percent,50);
+assert(!ctx.otaProgress('8192 / 8192 B committed',job));assert(!ctx.otaProgress('4096 / 8192 B verified',job));assert(!ctx.otaProgress('0 / 0 B verified',job));assert(!ctx.otaProgress('4294967296 / 4294967296 B verified',job));assert.equal(ctx.otaProgress('8192 / 8192 B verified',job).percent,100);
+assert(!ctx.otaUpload('Closed | stored 999999999999999999999 B'));assert.equal(ctx.otaUpload('Closed | stored 123 B').bytes,123);
+const m={job,fast:'Idle',upload:{state:'Closed',bytes:100},selected:mac,ready:true,match:true};
+assert(ctx.otaCan('activate',m));assert(!ctx.otaCan('activate',{...m,match:false}));assert(!ctx.otaCan('activate',{...m,fast:'Returning'}));assert(!ctx.otaCan('activate',{...m,job:{...job,activity:'Checking installed proof'}}));assert(!ctx.otaCan('prepare_normal',m));assert(ctx.otaCan('pause',{ready:false}));assert(!ctx.otaCan('start_resume',{ready:false}));assert(!ctx.otaCan('prepare_delta_fast',{...m,job:{state:'Empty'}}));assert(ctx.otaCan('prepare_delta_fast',{...m,job:{state:'Confirmed'}}));
+const fastJob=ctx.otaJob('Pending | '+mac+' | release 7 | mode FAST');assert.equal(fastJob.mode,'FAST');assert(!ctx.otaCan('start_resume',{...m,job:fastJob}));assert(ctx.otaCan('start_resume',{...m,job:fastJob,fast:'Ready'}));assert(!ctx.otaCan('enter_fast',{...m,job:{...fastJob,mode:'NORMAL'}}));
+console.log('PASS: OTA exact state grammar, large release IDs, bounded progress, mismatched and unavailable telemetry, action gates');

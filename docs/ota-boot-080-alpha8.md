@@ -1,0 +1,29 @@
+# 0.8.0-alpha8 — Boot Validation & Rollback
+
+## Scope
+
+Host-qualified local boot manager (`ota_boot.h`) and ESP-IDF adapter (`ota_boot_esp32.h`). The live node/gateway do not instantiate the manager; no OTA activation command or bootloader change is distributed. LZMA1 raw, 4 KiB dictionary and independent sectors remain unchanged. Other OTA writers must cooperate or be disabled. The health proof is a trusted local interface, not a wire message: the eventual caller must provide a fresh unpredictable challenge per boot and deliver a response only after individually authenticated, replay-checked, challenge-correlated gateway communication on the current association. Local health checks must cover essential application/radio functions. No bare association or generic uptime is accepted as evidence.
+
+## Persistent journal
+
+`lap_ota_boot/journal`: 412-byte atomic NVS blob. `LAB1`, phase, previous/candidate partition addresses, 64-bit trusted release floor, two 192-byte signed manifests (installed and pending), CRC32. CRC detects accidental corruption, not malicious NVS modification. This is software rollback protection, not an eFuse anti-rollback mechanism; provisioning and NVS integrity are trusted. A missing journal is never recreated on ordinary boot; initial local provisioning requires a trusted nonzero floor and a confirmed running slot. Optional installed manifest must authenticate and match the actual image hash. Factory/unknown image states are refused; target must have a qualified confirmed rollback slot. No new mandatory YAML.
+
+## Transaction order
+
+1. Acquire exclusive Boot lease after disarming staging. Require confirmed running partition and current boot selection; verify target manifest against durable release floor and exact staged checkpoint; rehash candidate bytes. Write `Armed` before `esp_ota_set_boot_partition`. No reboot is initiated by the adapter; an authorized runtime must do that after successful activation.
+2. On restart, reconcile actual running and selected slot. If old slot is running and selected, discard pending intent without advancing floor; if old slot is running but candidate selected, await explicit reboot. If candidate is running, verify its signature and hash again. Require pending-verification state and a rollback possibility. Unexpected auto-confirmation with only `Armed` is a fault, not success.
+3. While pending, hold Boot ownership. Require essential local checks, matching fresh challenge and current authenticated association within 180 seconds of manager opening. Reopening while waiting does not extend deadline. Missing or stale proof causes rollback on timeout. A reset while still pending is expected to trigger bootloader rollback. The eventual caller must promptly open the manager on boot and must not suspend/deep-sleep during validation.
+4. Persist `Approved` *before* calling `esp_ota_mark_app_valid_cancel_rollback()`. On success, check actual confirmed state. Retire only the exact completed staging checkpoint (old/new address, slot capacity/subtype, manifest body digest, full offset and CRC). Missing checkpoint is accepted for idempotent retry after ambiguous deletion. Then commit installed manifest, new slot and release floor as `Stable`.
+5. If confirmation or final journal save is ambiguous, reopen. `Approved` + candidate confirmed + correct hash permits idempotent finalization without calling confirm again. `Approved` + candidate pending needs a new health proof; old slot confirmed after rollback preserves old floor. Fault is fail-closed; the integrating runtime must block further staging/activation and reconcile or reset. Do not ignore a fault, even if the cooperative lease has been released.
+
+## Qualification boundary
+
+ESP-IDF documentation: https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/api-reference/system/ota.html . Rollback must be enabled in the actual installed bootloader, with application-controlled confirmation. The adapter accepts legacy rollback enablement or the newer explicit application-controlled configuration; rejects startup confirmation, hardware anti-rollback/eFuse configuration, and builds without rollback support and requires a trusted local exclusive-policy assertion; that assertion does NOT detect uncooperative code or prove physical bootloader configuration. ESPHome safe_mode may confirm automatically (see https://esphome.io/components/safe_mode/); its automatic confirmation and shutdown/deep-sleep paths must be disabled or coordinated and tested before enabling this manager. An unexpected already-valid candidate cannot be rolled back using the pending-image API; this is a fault, not an assurance of recovery. The adapter's `rollback()` may not return on a real successful reset. Streaming SHA-256 uses a 512-byte buffer but target hashing latency/watchdog/yield remains unqualified. NVS wear and actual power cuts are not tested by stubs.
+
+## Tests
+
+`python tests/run_ota_manifest.py` and `--sanitize` include actual ECDSA fixture, boot journal state/fault tests, 412 single-byte journal alterations, deadline rollover, wrong/stale health, interrupted selection and confirmation, and ESP32 API stubs with real staged image, rehash and idempotent checkpoint retirement. No RF health message is emitted or received. The existing radio and OTA regression suites are independent of this new manager.
+
+## Remaining release gates
+
+Actual SDK LZMA build; persistent gateway upload and package owner; operational authenticated health challenge and installed identity exchange; integrate manager on every boot and exclusive flash/confirmation policy with ESPHome; authorized reboot scheduling; target compilation; spare-device power-cut, bootloader and radio validation. Only then enable public OTA or automatic orchestration. The next increment should close these integration gates before labeling a release candidate.

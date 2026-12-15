@@ -1,4 +1,14 @@
 #include "../../components/lora_api_wire/delta.h"
+#include "../../components/lora_api_wire/traffic_schedule.h"
+#include "../../components/lora_api_wire/compression.h"
+#include "../../components/lora_api_wire/ota_secure_frame.h"
+#include "../../components/lora_api_wire/ota_supervisor_nvs.h"
+#include "../../components/lora_api_wire/ota_upload_posix.h"
+#include "../../components/lora_api_wire/ota_service.h"
+#include "../../components/lora_api_wire/ota_fast_nvs.h"
+#include "../../components/lora_api_wire/ota_device_boot.h"
+#include "../../components/lora_api_wire/ota_device_manager.h"
+#include "../../components/lora_api_wire/ota_stage_receipt_nvs.h"
 // Exercise the real gateway and node C++ implementations with fake hardware,
 // deterministic clock/packet loss, simulated NVS, and real AES-GCM/HMAC via OpenSSL.
 // This does NOT validate the ESP-IDF or ESPHome SX126x driver or actual RF timing.
@@ -16,9 +26,12 @@
 #include <cassert>
 #include <deque>
 #include <map>
+#include <random>
 #include <iostream>
 #include <cstdarg>
 #include <cstdio>
+#include "../ota_test_crypto.h"
+#include "../../components/lora_api_wire/ota_lzma_fixed.h"
 using namespace esphome;
 using namespace esphome::lora_api_wire;
 namespace p=lora_api_gateway::protocol;
@@ -29,17 +42,31 @@ static std::map<std::string,uint32_t> nvs_values;
 static std::map<unsigned,std::string> nvs_handles;
 static std::map<std::string,Bytes> nvs_blobs;
 static bool fail_nvs_writes=false;
+static bool fail_preference_once=false;static unsigned preference_faults=0;
+static Operation expire_trial_on=Operation::None;static unsigned expired_trial_faults=0;
+static bool fail_snapshot_once=false;static unsigned injected_storage_faults=0;
+static std::mt19937 loss_rng(0x60001);static unsigned loss_percent=0,random_drops=0;
 static std::string device_namespace;
 static unsigned settings_writes=0,handle_seq=0;
 static unsigned descriptor_count=0,command_tx=0,drop_receipts=0;
+static unsigned ota_down=0,ota_up=0,ota_telemetry_count_at=0;
+static bool drop_verified_once=false,drop_verified_pending=false;static unsigned dropped_verified=0;
+static bool ota_after_command=false;
 static bool drop_all_receipts=false;
 static bool drop_extended_part_once=false;
+static bool drop_compressed_part_once=false;static uint32_t compressed_seq=0;static Bytes dropped_compressed;static bool compressed_retry_identical=false;static unsigned compressed_descriptors=0;
 static unsigned delta_frames=0,compact_frames=0,drop_delta_ack=0;
+static Bytes last_delta_payload;
 static uint32_t delta_sequence=0;
 static uint32_t drop_snapshot_frequency=0,drop_ack_frequency=0,expect_gateway_frequency=0;
 static Operation last_op=Operation::None;static bool lose_commit_receipt=false;
 static Operation drop_multi_op=Operation::None;static int drop_multi_slot=-1;static bool drop_multi_receipt=false;
 static std::array<Operation,8> multi_last_op{};
+static bool adaptive_sim=false,adaptive_weak=false,adaptive_drop_verify=false;
+static unsigned adaptive_dropped=0;
+static std::array<uint32_t,8> adaptive_verify_seq{};
+static unsigned adaptive_verifies=0;
+static uint8_t adaptive_sf=0;
 static Bytes last_command,first_full_snapshot,old_offer,old_confirm,old_request,associated_snapshot;
 static Bytes last_restart;static unsigned restart_count=0;
 static unsigned join_requests=0,join_offers=0,join_confirms=0,drop_join_confirm=0,drop_join_offer=0;
@@ -59,10 +86,10 @@ bool sensor::Sensor::has_state(){return valid;}
 int esp_read_mac(uint8_t *p,int){std::copy(fake_mac.begin(),fake_mac.end(),p);return ESP_OK;}
 int nvs_open(const char *ns,int,nvs_handle_t *h){*h=++handle_seq;nvs_handles[*h]=device_namespace+ns;return ESP_OK;}
 int nvs_get_u32(nvs_handle_t h,const char *k,uint32_t *v){auto it=nvs_values.find(nvs_handles.at(h)+"/"+k);if(it==nvs_values.end())return ESP_ERR_NVS_NOT_FOUND;*v=it->second;return ESP_OK;}
-int nvs_set_u32(nvs_handle_t h,const char *k,uint32_t v){if(fail_nvs_writes)return ESP_FAIL;auto ns=nvs_handles.at(h)+"/"+k;nvs_values[ns]=v;if(ns=="lap_node_cfg/settings")++settings_writes;return ESP_OK;}
+int nvs_set_u32(nvs_handle_t h,const char *k,uint32_t v){if(fail_nvs_writes)return ESP_FAIL;auto ns=nvs_handles.at(h)+"/"+k;if(fail_preference_once&&ns=="lap_channel/preferred"){fail_preference_once=false;++preference_faults;return ESP_FAIL;}nvs_values[ns]=v;if(ns=="lap_node_cfg/settings")++settings_writes;return ESP_OK;}
 int nvs_commit(nvs_handle_t){return ESP_OK;}void nvs_close(nvs_handle_t h){nvs_handles.erase(h);}
 int nvs_get_blob(nvs_handle_t h,const char *k,void *v,size_t *len){auto it=nvs_blobs.find(nvs_handles.at(h)+"/"+k);if(it==nvs_blobs.end())return ESP_ERR_NVS_NOT_FOUND;if(*len<it->second.size())return ESP_FAIL;*len=it->second.size();std::memcpy(v,it->second.data(),*len);return ESP_OK;}
-int nvs_set_blob(nvs_handle_t h,const char *k,const void *v,size_t len){if(fail_nvs_writes)return ESP_FAIL;auto p=static_cast<const uint8_t*>(v);nvs_blobs[nvs_handles.at(h)+"/"+k]=Bytes(p,p+len);return ESP_OK;}
+int nvs_set_blob(nvs_handle_t h,const char *k,const void *v,size_t len){if(fail_nvs_writes)return ESP_FAIL;if(fail_snapshot_once&&nvs_handles.at(h)=="lap_rx_guard"){fail_snapshot_once=false;++injected_storage_faults;return ESP_FAIL;}auto p=static_cast<const uint8_t*>(v);nvs_blobs[nvs_handles.at(h)+"/"+k]=Bytes(p,p+len);if(drop_verified_once&&nvs_handles.at(h)=="lap_ota_stage"&&std::string(k)=="verified"){drop_verified_once=false;drop_verified_pending=true;}return ESP_OK;}
 #if LAP_NATIVE_ASYNC
 sx126x::SX126xError sx126x::SX126x::start_transmit_async(SX126xTransmitListener *l,const uint8_t *data,size_t size,uint32_t){if(listener||receiving||reject_once){reject_once=false;return SX126xError::SX126X_ERROR_BUSY;}listener=l;air.push_back({this,Bytes(data,data+size),clock_ms+phy_airtime_ms(size,radio_phy(*this)),frequency,radio_phy(*this)});return SX126xError::SX126X_ERROR_NONE;}
 #else
@@ -104,6 +131,12 @@ class Gateway : public lora_api_gateway::LoraApiGateway {
   void announce_restart(){arm_restart_announcements();}
   void deny_airtime(){budget_.limit_ms=0;}
   uint32_t radio_tx_count()const{return tx_started_;}
+  bool stage_ota(const Bytes &packet,ota::AirtimeMode mode=ota::AirtimeMode::Normal){return stage_ota_tx(0,packet,mode,clock_ms);}
+  ota::LocalOtaRxRoute::SessionHandle arm_ota(ota::LocalOtaRxRoute::Handler handler){return arm_ota_rx(0,std::move(handler));}
+  void disarm_ota(){disarm_ota_rx();}
+  ota::TxSlotState ota_state()const{return ota_tx_.state();}
+  uint32_t airtime_used()const{return budget_.used;}
+  bool inject_rf(unsigned slot,const lora_api_gateway::RfAggregation::Bins &bins){return rf_aggregation_.add(slot,bins,clock_ms);}
 };
 class Node : public lora_api_node::LoraApiNode {
  public:
@@ -113,13 +146,20 @@ class Node : public lora_api_node::LoraApiNode {
   void init_auto(sx126x::SX126x *r,const Key &k){set_auto_discovery(true);set_nmea_fix_guard(false);set_discovery(true,"home");set_radio(r);set_policy(14,36000,10,22,0);for(unsigned i=0;i<k.size();i++)set_key_byte(i,k[i]);setup();}
   bool override_active(){return budget_.override_active(clock_ms);}
   bool associated()const{return join_state_==JoinState::Associated&&join_verified_;}
+  void rejoin_for_boot(){restart_discovery(clock_ms);}
   void force_snapshot(){next_snapshot_=clock_ms;}
   void force_descriptor(){force_full_=true;next_snapshot_=clock_ms;}
   void limit_telemetry_remaining(uint32_t extra){budget_.expire(clock_ms);budget_.limit_ms=(budget_.used+extra)*10/9;}
   int power()const{return power_;}
   unsigned interval()const{return interval_;}
+  void expire_trial_for_rx(){assert(migration_committed_);migration_lease_=clock_ms;}
   uint32_t sequence()const{return seq_;}
   uint32_t periodic_due()const{return next_snapshot_;}
+  bool stage_ota(const Bytes &packet,ota::AirtimeMode mode=ota::AirtimeMode::Normal){return stage_ota_tx(packet,mode,clock_ms);}
+  ota::LocalOtaRxRoute::SessionHandle arm_ota(ota::LocalOtaRxRoute::Handler handler){return arm_ota_rx(std::move(handler));}
+  void disarm_ota(){disarm_ota_rx();}
+  ota::TxSlotState ota_state()const{return ota_tx_.state();}
+  uint32_t airtime_used()const{return budget_.used;}
   void deny_airtime(){budget_.limit_ms=0;}
 };
 static void step(Gateway &g,Node &n,sx126x::SX126x &gr,sx126x::SX126x &nr,uint32_t duration,const Key &key){
@@ -136,6 +176,8 @@ static void step(Gateway &g,Node &n,sx126x::SX126x &gr,sx126x::SX126x &nr,uint32
    auto *destination=f.source==&gr?&nr:&gr;if(destination->is_transmitting())continue;
 #endif
    if(f.phy!=radio_phy(f.source==&gr?nr:gr))continue;
+   if(loss_percent&&loss_rng()%100<loss_percent){++random_drops;continue;}
+   if(h.version==ota::OTA_VERSION){if(f.source==&gr){++ota_down;ota_after_command=g.state().command_status.find("Confirmed")==0;n.receive_packet(f.packet,-93,9);}else{++ota_up;if(drop_verified_pending){drop_verified_pending=false;++dropped_verified;continue;}ota_telemetry_count_at=descriptor_count;g.receive_packet(f.packet,-91,10);}continue;}
    if(f.source==&gr){Key k;Bytes b;Control c;
     if(h.version==DISCOVERY_VERSION){Key dk;Bytes raw;JoinMessage j;assert(discovery_key(key,h.mac,true,dk));
      if(unseal(dk,f.packet,h,raw)&&decode_join(raw,j)&&j.kind==JoinKind::Restart){last_restart=f.packet;++restart_count;n.receive_packet(f.packet,-93,9);continue;}
@@ -147,7 +189,10 @@ static void step(Gateway &g,Node &n,sx126x::SX126x &gr,sx126x::SX126x &nr,uint32
      if(unseal(k,f.packet,h,b)&&decode_join(b,j)&&j.kind==JoinKind::Request){++join_requests;if(old_request.empty())old_request=f.packet;}
      else{++join_confirms;if(old_confirm.empty())old_confirm=f.packet;if(drop_join_confirm){--drop_join_confirm;continue;}}
      g.receive_packet(f.packet,-91,10);continue;}
-    if(h.version==ASSOCIATED_VERSION){if(drop_snapshot_frequency==f.frequency)continue;if(drop_extended_part_once&&h.count>4&&h.index==2){drop_extended_part_once=false;continue;}++descriptor_count;if(h.count==1&&g.session().valid){Bytes raw;Header check=h;if(unseal(g.session().data,f.packet,check,raw)){if(is_delta(raw)){++delta_frames;delta_sequence=h.seq;}else if(is_compact(raw))++compact_frames;}}if(associated_snapshot.empty())associated_snapshot=f.packet;g.receive_packet(f.packet,-91,10);continue;}
+    if(h.version==ASSOCIATED_VERSION){if(drop_snapshot_frequency==f.frequency)continue;
+      if(h.index==0&&h.count>1&&g.session().valid){Bytes raw;Header check=h;if(unseal(g.session().data,f.packet,check,raw)&&is_compressed(raw)){++compressed_descriptors;if(drop_compressed_part_once)compressed_seq=h.seq;}}
+      if(h.index==1&&h.seq==compressed_seq){if(drop_compressed_part_once){drop_compressed_part_once=false;dropped_compressed=f.packet;continue;}if(!dropped_compressed.empty()){assert(f.packet==dropped_compressed);compressed_retry_identical=true;dropped_compressed.clear();compressed_seq=0;}}
+      if(drop_extended_part_once&&h.count>4&&h.index==2){drop_extended_part_once=false;continue;}++descriptor_count;if(h.count==1&&g.session().valid){Bytes raw;Header check=h;if(unseal(g.session().data,f.packet,check,raw)){if(is_compressed(raw)){Bytes expanded;assert(decompress_snapshot(raw,expanded));raw=std::move(expanded);}if(is_delta(raw)){++delta_frames;delta_sequence=h.seq;last_delta_payload=raw;}else if(is_compact(raw))++compact_frames;}}if(associated_snapshot.empty())associated_snapshot=f.packet;g.receive_packet(f.packet,-91,10);continue;}
     if(h.version==1){++descriptor_count;if(first_full_snapshot.empty()&&h.count==1){Bytes raw;Header check;assert(unseal(key,f.packet,check,raw));if(!is_compact(raw))first_full_snapshot=f.packet;}}else if(h.version==CONTROL_VERSION&&((lose_commit_receipt&&last_op==Operation::ChannelCommit)||(drop_snapshot_frequency==f.frequency&&last_op==Operation::ChannelVerify))){
      Header sent;Receipt rr;Bytes rb;if(parse_header(last_command,sent)&&g.session().valid&&unseal(g.session().up,f.packet,h,rb)&&decode_receipt(rb,rr)&&rr.sequence==sent.seq)continue;
     }else if(drop_all_receipts||drop_receipts){if(drop_receipts)--drop_receipts;continue;}g.receive_packet(f.packet,-91,10);}
@@ -174,15 +219,17 @@ static void multi_step(Gateway &g,sx126x::SX126x &gr,std::vector<SimPeer> &nodes
 #endif
     unsigned slot=unsigned(&n-&nodes[0]);Header h;Bytes raw;Control c;
     if(parse_header(f.packet,h)&&h.version==CONTROL_VERSION&&g.session_at(slot).valid&&unseal(g.session_at(slot).down,f.packet,h,raw)&&decode_control(raw,c)&&c.sequence==0){
-     multi_last_op[slot]=c.op;if(!drop_multi_receipt&&int(slot)==drop_multi_slot&&c.op==drop_multi_op)continue;
+     multi_last_op[slot]=c.op;if(adaptive_sim&&c.op==Operation::ProfileVerify){++adaptive_verifies;adaptive_verify_seq[slot]=h.seq;}if(!drop_multi_receipt&&int(slot)==drop_multi_slot&&c.op==drop_multi_op)continue;
+     if(expire_trial_on!=Operation::None&&c.op==expire_trial_on){n.node->expire_trial_for_rx();expire_trial_on=Operation::None;++expired_trial_faults;}
     }
-    device_namespace=n.ns;n.node->receive_packet(f.packet,-91,10);}}
+    device_namespace=n.ns;n.node->receive_packet(f.packet,-91,adaptive_sim&&adaptive_weak&&f.phy.sf==adaptive_sf?-12:10);}}
    else if(f.phy==radio_phy(gr)){
 #if LAP_NATIVE_ASYNC
     if(gr.is_transmitting())continue;
 #endif
     bool drop=false;for(unsigned slot=0;slot<nodes.size();++slot)if(nodes[slot].radio==f.source&&int(slot)==drop_multi_slot&&drop_multi_receipt&&multi_last_op[slot]==drop_multi_op){Header h;if(parse_header(f.packet,h)&&h.version==CONTROL_VERSION)drop=true;}
-    if(!drop){device_namespace.clear();g.receive_packet(f.packet,-90,10);}
+    if(adaptive_sim&&adaptive_drop_verify){for(unsigned slot=0;slot<nodes.size();++slot)if(nodes[slot].radio==f.source&&multi_last_op[slot]==Operation::ProfileVerify){Header h;Bytes raw;Receipt r;if(parse_header(f.packet,h)&&h.version==CONTROL_VERSION&&g.session_at(slot).valid&&unseal(g.session_at(slot).up,f.packet,h,raw)&&decode_receipt(raw,r)&&r.sequence==adaptive_verify_seq[slot]){drop=true;adaptive_drop_verify=false;++adaptive_dropped;}}}
+    if(!drop){device_namespace.clear();g.receive_packet(f.packet,-90,adaptive_sim&&adaptive_weak&&f.phy.sf==adaptive_sf?-12:10);}
    }
   }
  }
@@ -564,6 +611,13 @@ static void test_shared_survey(const Key &key){
  for(int i=0;i<80;++i){++clock_ms;gw.loop();survey.loop();}assert(gw.survey_owned()&&status.published.find("Radio restore failed")==0);busy_gpio=false;
  for(int i=0;i<5100;++i){++clock_ms;gw.loop();survey.loop();}assert(!gw.survey_owned());
  std::cout<<"PASS: bounded single sweep, no incomplete publication, BUSY failure and fail-closed restoration\n";
+ // Incomplete frequency coverage is not eligible. A complete canonical grid is.
+ assert(gw.rf_measurements(clock_ms).mask==0);
+ survey.set_plan(868100,869525,25,3,8,10,5,1500,190);survey.choose_profile(2);survey.choose_bw(1);survey.start(true);
+ for(unsigned i=0;i<8000;++i){++clock_ms;gw.loop();survey.loop();if(!gw.survey_owned()&&status.published=="Gateway mode - sweep complete")break;}
+ assert(!gw.survey_owned()&&gw.rf_measurements(clock_ms).mask==256&&gw.rf_measurements(clock_ms).reports==1);
+ assert(gw.rf_measurements(clock_ms).channels[0].mean==200&&gw.rf_measurements(clock_ms).channels[0].busy==0);
+ std::cout<<"PASS: local compatible monitor frame imported; incomplete grid excluded\n";
  // Verify live transport and restoration of a non-bootstrap committed PHY.
  nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;
  sx126x::SX126x gr,nr;Gateway linked;Node node;sensor::Sensor sens;sens.state=3.8;
@@ -669,7 +723,9 @@ static void test_extended_catalog(const Key &key){
  for(unsigned i=0;i<sensors.size();++i){auto &e=sensors[i];e.object_id="s"+std::to_string(i);e.name="Meter "+std::to_string(i);e.unit="kWh";e.state=float(i);e.state_class=2;e.category=2;e.icon="mdi:flash";App.sensors.push_back(&e);}
  App.switches={&relay};sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");Node n;n.set_extended_catalog(true);n.export_actuator("zz_relay");n.init_auto(&nr,key);assert(!n.is_failed()&&n.catalog().fields.size()==32);
  Bytes descriptor;assert(encode_modern(n.catalog(),descriptor)&&descriptor.size()>7*CHUNK&&descriptor.size()<=MAX_DESCRIPTOR);
- step(g,n,gr,nr,45000,key);assert(g.radio_associated()&&n.associated());auto &fields=g.state().sensors;
+ const auto before_compressed=compressed_descriptors;drop_compressed_part_once=true;compressed_retry_identical=false;compressed_seq=0;dropped_compressed.clear();
+ step(g,n,gr,nr,65000,key);assert(g.radio_associated()&&n.associated()&&compressed_descriptors>before_compressed&&!drop_compressed_part_once&&compressed_retry_identical);auto &fields=g.state().sensors;
+ std::cout<<"PASS: compressed multi-fragment descriptor, lost fragment and byte-identical authenticated retry\n";
  assert(fields.size()==36&&fields[0].state_class==2&&fields[0].category==2&&fields[0].icon=="mdi:flash"&&fields[31].id=="zz_relay"&&fields[31].category==1);
  p::Bytes b;p::fixed_field(b,1,p::entity_key("zz_relay"));p::uint_field(b,2,1);g.queue_command({33,b});step(g,n,gr,nr,8000,key);assert(relay.state==1&&relay.calls==1&&fields[31].value==1);
  sensors[0].state=100;n.force_snapshot();step(g,n,gr,nr,6000,key);assert(fields[0].value==100);
@@ -679,7 +735,7 @@ static void test_extended_catalog(const Key &key){
  // first large descriptor. A complete retry must still associate the node.
  App.sensors.clear();for(auto &sensor:sensors)App.sensors.push_back(&sensor);
  nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;const Phy slow{868300,125,10,8,32};assert(slow.valid()&&7*(phy_airtime_ms(194,slow)+2000)>30000u);
- nvs_values["lap_channel/preferred"]=phy_code(slow);sx126x::SX126x gr2,nr2;Gateway g2;g2.set_policy(14,3600000,2);g2.init(&gr2,key,2);g2.set_discovery(true,true,"home");Node n2;n2.set_extended_catalog(true);n2.export_actuator("zz_relay");n2.init_auto(&nr2,key);n2.set_policy(14,3600000,10,22,2);drop_extended_part_once=true;
+ nvs_values["lap_channel/preferred"]=phy_code(slow);sx126x::SX126x gr2,nr2;Gateway g2;g2.set_policy(14,3600000,2);g2.init(&gr2,key,2);g2.set_discovery(true,true,"home");Node n2;n2.set_adaptive_compression(false);n2.set_extended_catalog(true);n2.export_actuator("zz_relay");n2.init_auto(&nr2,key);n2.set_policy(14,3600000,10,22,2);drop_extended_part_once=true;
  step(g2,n2,gr2,nr2,210000,key);assert(!drop_extended_part_once&&g2.active_phy()==slow&&g2.radio_associated()&&n2.associated()&&g2.state().sensors.size()==36);
  // No partial transmission if the complete large descriptor cannot fit.
  n2.limit_telemetry_remaining(5000);const auto sent=descriptor_count;const auto sequence=n2.sequence();
@@ -767,6 +823,61 @@ static void test_cover(const Key &key){
  blind.traits.pos=false;g.queue_command(movement(.2f));step(g,n,gr,nr,15000,key);assert(blind.calls==2);
  App.covers.clear();air.clear();std::cout<<"PASS: Cover control, lost receipt, local motion state, STOP cancels queued movement, changed traits rejected\n";
 }
+static void test_additional_actuators(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};drop_receipts=0;drop_all_receipts=false;
+ fan::Fan fan;fan.object_id="fan";fan.name="Fan";App.fans={&fan};
+ lock::Lock lock;lock.object_id="lock";lock.name="Lock";App.locks={&lock};
+ valve::Valve valve;valve.object_id="valve";valve.name="Valve";App.valves={&valve};
+ sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");Node n;n.set_extended_catalog(true);for(auto id:{"fan","lock","valve"})n.export_actuator(id);n.init_auto(&nr,key);assert(!n.is_failed());
+ step(g,n,gr,nr,25000,key);assert(n.associated());auto &es=g.state().sensors;assert(es[0].kind==EntityKind::Fan&&es[0].fan_speed_count==100&&es[1].kind==EntityKind::Lock&&es[2].kind==EntityKind::Valve);
+ p::Bytes b;p::fixed_field(b,1,p::entity_key("fan"));p::uint_field(b,2,1);p::uint_field(b,3,1);p::uint_field(b,6,1);p::uint_field(b,7,1);p::uint_field(b,8,1);p::uint_field(b,9,1);p::uint_field(b,10,1);p::uint_field(b,11,65);drop_receipts=1;g.queue_command({31,b});step(g,n,gr,nr,15000,key);assert(fan.calls==1&&fan.state&&fan.oscillating&&fan.direction==fan::FanDirection::REVERSE&&fan.speed==65&&es[0].value==pack24(7,65,0));
+ fan.speed=70;step(g,n,gr,nr,15000,key);assert(es[0].value==pack24(7,70,0));
+ b.clear();p::fixed_field(b,1,p::entity_key("lock"));p::uint_field(b,2,2);drop_receipts=1;g.queue_command({60,b});step(g,n,gr,nr,15000,key);assert(lock.calls==1&&lock.opens==1&&es[1].value==2);
+ lock.traits.code=true;g.queue_command({60,b});step(g,n,gr,nr,15000,key);assert(lock.calls==1);lock.traits.code=false;
+ auto movement=[](float pos){p::Bytes b;p::fixed_field(b,1,p::entity_key("valve"));p::uint_field(b,2,1);p::float_field(b,3,pos);return p::Message{111,b};};
+ g.queue_command(movement(.65f));step(g,n,gr,nr,15000,key);assert(valve.calls==1&&valve.position==.65f&&es[2].value==pack24(65,1,0));
+ b.clear();p::fixed_field(b,1,p::entity_key("valve"));p::uint_field(b,4,1);g.queue_command(movement(.1f));g.queue_command(movement(.9f));g.queue_command({111,b});step(g,n,gr,nr,15000,key);assert(valve.calls==2&&valve.stops==1&&valve.position==.65f&&es[2].value==pack24(65,0,0));
+ App.fans.clear();App.locks.clear();App.valves.clear();air.clear();std::cout<<"PASS: native Fan/Lock/Valve discovery, atomic fan control, local speed, lost receipts, PIN-required rejection, valve STOP priority\n";
+}
+static void test_climate(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};drop_receipts=0;drop_all_receipts=false;
+ climate::Climate thermostat;thermostat.object_id="thermostat";thermostat.name="Thermostat";App.climates={&thermostat};
+ sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");Node n;n.set_extended_catalog(true);n.export_actuator("thermostat");n.init_auto(&nr,key);assert(!n.is_failed());
+ step(g,n,gr,nr,25000,key);assert(n.associated());auto &e=g.state().sensors[0];assert(e.kind==EntityKind::Climate&&e.climate_modes==9&&get_float(e.climate_state.data()+6)==21);
+ auto command=[](uint8_t mode,float temp){p::Bytes b;p::fixed_field(b,1,p::entity_key("thermostat"));p::uint_field(b,2,1);p::uint_field(b,3,mode);p::uint_field(b,4,1);p::float_field(b,5,temp);return p::Message{48,b};};
+ drop_receipts=1;g.queue_command(command(3,23));step(g,n,gr,nr,15000,key);assert(thermostat.calls==1&&thermostat.mode==climate::CLIMATE_MODE_HEAT&&thermostat.target_temperature==23&&get_float(e.climate_state.data()+6)==23);
+ thermostat.current_temperature=19.5;thermostat.action=3;step(g,n,gr,nr,15000,key);assert(get_float(e.climate_state.data()+2)==19.5&&e.climate_state[1]==3);
+ g.queue_command(command(2,23));step(g,n,gr,nr,1000,key);assert(thermostat.calls==1&&g.state().command_status=="Invalid actuator command");
+ g.queue_command(command(3,35));step(g,n,gr,nr,1000,key);assert(thermostat.calls==1);
+ thermostat.traits.hi=25;g.queue_command(command(3,22));step(g,n,gr,nr,15000,key);assert(thermostat.calls==1);
+ App.climates.clear();air.clear();std::cout<<"PASS: Climate authenticated command, lost receipt, local event, unsupported mode/range and changed traits rejection\n";
+}
+static void test_climate_dual(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};drop_receipts=0;drop_all_receipts=false;
+ climate::Climate thermostat;thermostat.object_id="dual";thermostat.name="Dual thermostat";thermostat.traits.flags=CL_CURRENT|CL_DUAL_REQUIRED|CL_ACTION;thermostat.traits.modes=15;App.climates={&thermostat};
+ sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");Node n;n.set_extended_catalog(true);n.export_actuator("dual");n.init_auto(&nr,key);assert(!n.is_failed());
+ step(g,n,gr,nr,25000,key);assert(n.associated());auto &e=g.state().sensors[0];assert(e.kind==EntityKind::Climate&&e.climate_flags==37&&get_float(e.climate_state.data()+6)==19&&get_float(e.climate_state.data()+10)==24);
+ auto range=[](bool low,float l,bool high,float h){p::Bytes b;p::fixed_field(b,1,p::entity_key("dual"));if(low){p::uint_field(b,6,1);p::float_field(b,7,l);}if(high){p::uint_field(b,8,1);p::float_field(b,9,h);}return p::Message{48,b};};
+ g.queue_command(range(true,20,true,25));step(g,n,gr,nr,15000,key);assert(thermostat.calls==1&&thermostat.target_temperature_low==20&&thermostat.target_temperature_high==25&&get_float(e.climate_state.data()+6)==20&&get_float(e.climate_state.data()+10)==25);
+ g.queue_command(range(true,26,false,0));step(g,n,gr,nr,15000,key);assert(thermostat.calls==1);
+ g.queue_command(range(false,0,true,27));step(g,n,gr,nr,15000,key);assert(thermostat.calls==2&&thermostat.target_temperature_high==27);
+ thermostat.valid=false;step(g,n,gr,nr,15000,key);assert(!e.valid()&&e.climate_state[0]==255);thermostat.valid=true;step(g,n,gr,nr,15000,key);assert(e.valid()&&get_float(e.climate_state.data()+10)==27);
+ App.climates.clear();air.clear();std::cout<<"PASS: Climate dual-required traits, paired targets, partial target live-range check, missing and restored state\n";
+}
+static void test_property_updates(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};drop_receipts=0;drop_all_receipts=false;
+ std::array<sensor::Sensor,12> sensors;for(unsigned i=0;i<sensors.size();++i){auto &e=sensors[i];e.object_id="s"+std::to_string(i);e.name=e.object_id;e.state=float(i)*1.234567f;App.sensors.push_back(&e);}
+ light::LightState lamp;lamp.object_id="lamp";lamp.name="Lamp";App.lights={&lamp};
+ cover::Cover blind;blind.object_id="blind";blind.name="Blind";App.covers={&blind};
+ climate::Climate thermostat;thermostat.object_id="thermostat";thermostat.name="Thermostat";App.climates={&thermostat};
+ sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");Node n;n.set_extended_catalog(true);n.export_actuator("lamp");n.export_actuator("blind");n.export_actuator("thermostat");n.init_auto(&nr,key);assert(!n.is_failed());
+ step(g,n,gr,nr,25000,key);assert(n.associated());auto &fields=g.state().sensors;assert(fields.size()==19);
+ auto find=[&](const std::string &id)->p::Entity&{auto it=std::find_if(fields.begin(),fields.end(),[&](const auto &f){return f.id==id;});assert(it!=fields.end());return *it;};
+ auto d=delta_frames;lamp.remote_values.brightness=.5f;step(g,n,gr,nr,14000,key);assert(delta_frames==d+1&&last_delta_payload.size()==15&&find("lamp").light_state[2]==128&&find("lamp").light_state[4]==255);
+ d=delta_frames;blind.position=.6f;drop_delta_ack=1;step(g,n,gr,nr,27000,key);assert(delta_frames>=d+1&&!drop_delta_ack&&last_delta_payload.size()==14&&find("blind").value==pack24(60,100,0));
+ d=delta_frames;thermostat.current_temperature=19.5f;step(g,n,gr,nr,14000,key);assert(delta_frames==d+1&&last_delta_payload.size()==17&&get_float(find("thermostat").climate_state.data()+2)==19.5f&&get_float(find("thermostat").climate_state.data()+6)==21);
+ App.sensors.clear();App.lights.clear();App.covers.clear();App.climates.clear();air.clear();std::cout<<"PASS: property delta selected on air for Light, Cover, Climate; exact payload lengths, lost ACK and unchanged properties preserved\n";
+}
 static void test_wide_phy(const Key &key){
  nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};
  sensor::Sensor temp;temp.state=20;sx126x::SX126x gr,nr;Gateway g;Node n;g.set_policy(14,3600000,2);g.add_lab_channel(868300);g.add_lab_channel(865000);g.init(&gr,key,1);g.set_discovery(true,true,"home");n.add_lab_channel(868300);n.add_lab_channel(865000);n.init(&nr,key,&temp,true,"home","tracker",true);n.set_policy(14,3600000,10,22,2);
@@ -776,7 +887,397 @@ static void test_wide_phy(const Key &key){
  assert(!g.request_profile({868300,125,12,8,32}));assert(g.request_profile(Phy{}));step(g,n,gr,nr,45000,key);assert(!g.migrating()&&g.active_phy()==Phy{}&&radio_phy(nr)==Phy{});
  air.clear();std::cout<<"PASS: extended narrow bandwidth/SF12 wide-band migrations, persisted codes, excessive airtime rejected and bootstrap restored\n";
 }
-int main(){
+static void test_rc1_recovery(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};drop_receipts=0;drop_all_receipts=false;
+ sensor::Sensor battery;battery.object_id="battery";battery.name="Battery";battery.state=10;App.sensors={&battery};
+ sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");Node n;n.set_extended_catalog(true);n.init_auto(&nr,key);assert(!n.is_failed());
+ step(g,n,gr,nr,25000,key);assert(n.associated()&&g.state().sensors[0].value==10);
+ // The first complete snapshot must not be published if the replay commit fails.
+ fail_snapshot_once=true;battery.state=11;n.force_snapshot();step(g,n,gr,nr,1500,key);
+ assert(injected_storage_faults==1&&g.state().sensors[0].value==10);
+ step(g,n,gr,nr,25000,key);assert(g.state().sensors[0].value==11&&n.associated());
+ // A reproducible lossy link, followed by a total outage, then restoration.
+ loss_percent=20;for(unsigned i=0;i<30;++i){battery.state=float(12+i);n.force_snapshot();step(g,n,gr,nr,30000,key);}
+ loss_percent=100;battery.state=99;n.force_snapshot();step(g,n,gr,nr,90000,key);assert(g.state().sensors[0].value!=99);
+ loss_percent=0;n.force_snapshot();step(g,n,gr,nr,180000,key);assert(n.associated()&&g.radio_associated()&&g.state().sensors[0].value==99&&random_drops>0);
+ std::cout<<"PASS: RC1 snapshot write fault and retry; 30 update cycles at 20% configured random loss, 90 s outage, recovery; dropped="<<random_drops<<"; simulated clock="<<clock_ms<<" ms\n";
+ App.sensors.clear();air.clear();
+}
+static void test_distributed_link_survey(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};drop_receipts=0;drop_all_receipts=false;
+ sensor::Sensor battery;battery.object_id="battery";battery.name="Battery";battery.state=10;App.sensors={&battery};
+ sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");Node n;n.set_extended_catalog(true);n.init_auto(&nr,key);
+ step(g,n,gr,nr,25000,key);assert(n.associated()&&g.state().survey_available);assert(!g.start_link_survey(8)&&!g.start_link_survey(1));
+ auto entities=p::entities(g.state());auto states=p::states(g.state());auto contains=[](const p::Messages &msgs,const p::Message &m){return std::any_of(msgs.begin(),msgs.end(),[&](const auto &v){return v.type==m.type&&v.data==m.data;});};assert(contains(entities,p::survey_button(true))&&contains(entities,p::survey_button(false))&&contains(entities,p::survey_info())&&contains(states,p::survey_state(g.state())));
+ using S=lora_api_gateway::LinkSurvey;auto press=[&](const char *id){p::Bytes b;p::fixed_field(b,1,p::entity_key(id));g.queue_command({62,b});};
+ auto original=g.active_phy();press("proxy_survey_start");assert(g.link_survey(0)->running());assert(!g.start_link_survey(0));drop_receipts=1;step(g,n,gr,nr,50000,key);
+ auto r=g.link_survey(0);assert(r->status==S::Status::Complete&&r->confirmed==5&&r->attempted==5&&r->dispatched==5&&r->tx>=6&&r->first==4&&r->paired==4);assert(r->up_rssi/r->paired==-91&&r->down_rssi/r->paired==-93);assert(g.active_phy()==original&&g.state().survey_report.find("Complete")==0);assert(g.link_quality(0,clock_ms).status==lora_api_gateway::LinkQuality::Status::Valid&&g.link_quality(0,clock_ms).first==4);assert(g.state().quality_report.find("Valid; preliminary")==0);assert(contains(p::entities(g.state()),p::quality_info())&&contains(p::states(g.state()),p::quality_state(g.state())));assert(contains(p::entities(g.state()),p::recommendation_info())&&contains(p::states(g.state()),p::recommendation_state(g.state())));assert(g.state().recommendation_report.find("weak link evidence")!=std::string::npos);
+ press("proxy_survey_start");press("proxy_survey_cancel");step(g,n,gr,nr,1000,key);assert(r->status==S::Status::Cancelled&&r->tx==0);
+ press("proxy_survey_start");g.deny_airtime();step(g,n,gr,nr,1000,key);assert(r->status==S::Status::Budget&&r->tx==0&&r->dispatched==0);
+ App.sensors.clear();air.clear();std::cout<<"PASS: authenticated remote link survey; five probes, dropped receipt, paired first-attempt RSSI/SNR, cancellation, budget and unchanged PHY\n";
+}
+static void test_power_trial(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};drop_receipts=0;drop_all_receipts=false;
+ sensor::Sensor battery;battery.object_id="battery";battery.name="Battery";battery.state=10;App.sensors={&battery};
+ sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");Node n;n.set_power_trial_enabled(true);n.set_extended_catalog(true);n.init_auto(&nr,key);
+ step(g,n,gr,nr,25000,key);assert(n.associated()&&g.state().power_trial_capable&&n.power()==10);assert(!g.start_power_trial(0));
+ assert(g.start_link_survey(0));step(g,n,gr,nr,50000,key);assert(!g.start_power_trial(0));g.observe_local_power(10);
+ assert(g.start_link_survey(0));step(g,n,gr,nr,50000,key);assert(g.link_survey(0)->paired==5&&g.link_survey(0)->node_power==10&&g.link_survey(0)->gateway_power==10);
+ assert(g.state().power_report.find("node trial 8")!=std::string::npos);assert(g.state().power_report.find("gateway network trial 8")!=std::string::npos);
+ p::Bytes button;p::fixed_field(button,1,p::entity_key("proxy_power_trial"));drop_receipts=1;g.queue_command({62,button});step(g,n,gr,nr,10000,key);assert(n.power()==8&&nr.power==8&&g.state().power_trial_active);assert(!g.start_power_trial(0));assert(!g.can_apply_local_power());assert(!g.request_channel(868400));
+ g.interval(60);step(g,n,gr,nr,5000,key);assert(n.interval()==180);assert(!nvs_values.count("lap_node_cfg/settings"));
+ step(g,n,gr,nr,180000,key);assert(n.power()==10&&nr.power==10);step(g,n,gr,nr,10000,key);assert(!g.state().power_trial_active&&g.state().power.value==10);assert(!nvs_values.count("lap_node_cfg/settings"));assert(!g.start_power_trial(0));
+ // A new trial needs fresh fixed-power evidence and the full cooldown. Drop all RF after acceptance.
+ step(g,n,gr,nr,120000,key);assert(g.start_link_survey(0));step(g,n,gr,nr,50000,key);assert(g.start_power_trial(0));step(g,n,gr,nr,10000,key);assert(n.power()==8);loss_percent=100;step(g,n,gr,nr,190000,key);assert(n.power()==10&&nr.power==10);loss_percent=0;step(g,n,gr,nr,180000,key);assert(n.associated()&&g.state().power.value==10&&!g.state().power_trial_active);assert(!nvs_values.count("lap_node_cfg/settings"));
+ App.sensors.clear();air.clear();std::cout<<"PASS: opt-in TX power trial, authenticated button, lost receipt, total RF outage, local rollback, no NVS write, migration/power/cooldown guards\n";
+}
+static void test_passive_survey(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};drop_receipts=0;drop_all_receipts=false;
+ sensor::Sensor battery;battery.object_id="battery";battery.name="Battery";battery.state=10;App.sensors={&battery};
+ sx126x::SX126x gr,nr;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");Node n;n.set_passive_survey(13,14);n.set_extended_catalog(true);n.init_auto(&nr,key);
+ step(g,n,gr,nr,25000,key);assert(n.associated());
+ auto press=[&](){p::Bytes b;p::fixed_field(b,1,p::entity_key("proxy_passive_start"));g.queue_command({62,b});};
+#if LAP_NATIVE_ASYNC
+ assert(!g.state().passive_available);press();step(g,n,gr,nr,1000,key);assert(nr.spi_frames.empty());
+ std::cout<<"PASS: async driver does not advertise or attempt unsupported passive survey\n";
+#else
+ assert(g.state().passive_available);auto phy=radio_phy(nr);nr.survey_raw=180;drop_receipts=1;press();assert(!g.start_link_survey(0));step(g,n,gr,nr,16000,key);assert(g.state().passive_report.find("v1;")==0);assert(g.state().passive_report.find("b4b4b464")!=std::string::npos);assert(radio_phy(nr)==phy&&nr.packet_type==1);auto sweeps=std::count_if(nr.spi_frames.begin(),nr.spi_frames.end(),[](auto &v){return v[0]==0x8a;});assert(sweeps==1);assert(g.rf_measurements(clock_ms).reports==1&&g.rf_measurements(clock_ms).mask==1);assert(g.state().rf_report.find("v1;mask=001;")==0);assert(std::none_of(nr.spi_frames.begin(),nr.spi_frames.end(),[](const auto &v){return v[0]==0x83;}));
+ busy_gpio=true;press();step(g,n,gr,nr,16000,key);busy_gpio=false;assert(g.state().passive_report=="Rejected or no report"&&!n.is_failed());assert(std::count_if(nr.spi_frames.begin(),nr.spi_frames.end(),[](auto &v){return v[0]==0x8a;})==1);
+ assert(g.rf_measurements(clock_ms).reports==1);
+ nr.bad_survey_sample=true;press();step(g,n,gr,nr,16000,key);assert(g.state().passive_report=="Rejected or no report"&&!n.is_failed()&&nr.packet_type==1&&radio_phy(nr)==phy);nr.bad_survey_sample=false;assert(g.rf_measurements(clock_ms).reports==1);
+ nr.bad_restore_sample=true;press();step(g,n,gr,nr,16000,key);assert(n.is_failed()&&g.state().passive_report=="Unconfirmed");
+ std::cout<<"PASS: authenticated remote passive sweep, cached receipt retry, RX restoration, failed sampling and fail-closed restoration\n";
+#endif
+ App.sensors.clear();air.clear();
+}
+static void test_link_survey_multi(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();drop_multi_slot=-1;drop_multi_op=Operation::None;drop_multi_receipt=false;
+ sx126x::SX126x gr,r0,r1;Gateway g;g.set_scan_discovery(true);g.init(&gr,key,1);g.set_discovery(true,true,"home");Node a,b;a.set_passive_survey(13,14);b.set_passive_survey(13,14);sensor::Sensor sa,sb;sa.state=1;sb.state=2;std::vector<SimPeer> nodes;
+ auto enroll=[&](Node &n,sx126x::SX126x &radio,sensor::Sensor &sensor,const Mac &mac,const char *name){fake_mac=mac;device_namespace=std::string(name)+"/";n.set_scan_discovery(true);n.init(&radio,key,&sensor,true,"home",name);nodes.push_back({&n,&radio,device_namespace});device_namespace.clear();multi_step(g,gr,nodes,100000);};
+ enroll(a,r0,sa,Mac{1,2,3,4,5,71},"survey-a");enroll(b,r1,sb,Mac{1,2,3,4,5,72},"survey-b");assert(g.online_nodes()==2&&a.associated()&&b.associated());
+ using S=lora_api_gateway::LinkSurvey;assert(g.start_link_survey(1)&&!g.start_link_survey(0));g.power_at(0,8);multi_step(g,gr,nodes,60000);assert(a.power()==8);const auto *r=g.link_survey(1);assert(r->status==S::Status::Complete&&r->confirmed==5&&r->dispatched==5&&g.link_survey(0)->status==S::Status::Idle);assert(g.state(0).survey_report=="Idle"&&g.state(1).survey_report.find("Complete")==0);
+ assert(g.start_link_survey(0));multi_step(g,gr,nodes,60000);assert(g.link_survey(0)->status==S::Status::Complete&&g.link_survey(0)->confirmed==5&&r->confirmed==5);assert(g.state(0).recommendation_report==g.state(1).recommendation_report);assert(g.state(0).recommendation_report.find("manual validation")!=std::string::npos);
+#if !LAP_NATIVE_ASYNC
+ assert(g.state(0).passive_available&&g.state(1).passive_available);r0.survey_raw=220;r1.survey_raw=180;
+ for(unsigned i=0;i<2;++i){p::Bytes b;p::fixed_field(b,1,p::entity_key("proxy_passive_start"));g.queue_command({62,b},i);multi_step(g,gr,nodes,25000);assert(g.state(i).passive_report.find("v1;")==0);}
+ auto agg=g.rf_measurements(clock_ms);assert(agg.mask==3&&agg.reports==2&&agg.channels[0].mean==186&&agg.channels[0].busy==50&&agg.channels[0].worst==100);assert(g.state(0).rf_report==g.state(1).rf_report);
+ std::cout<<"PASS: two authenticated remote passive reports aggregated with independent source weights and common native state\n";
+#endif
+ fake_mac={1,2,3,4,5,6};air.clear();std::cout<<"PASS: two-node survey isolation, single active survey, ordinary command priority and independent completed reports\n";
+}
+static void test_adaptive_network(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();drop_multi_slot=-1;drop_multi_op=Operation::None;drop_multi_receipt=false;
+ sx126x::SX126x gr,r0,r1;Gateway g;g.set_scan_discovery(true);g.init(&gr,key,1);g.set_discovery(true,true,"home");g.set_policy(14,3600000,2);g.observe_local_power(10);
+ Node a,b;sensor::Sensor sa,sb;sa.state=1;sb.state=2;std::vector<SimPeer> nodes;
+ auto enroll=[&](Node &n,sx126x::SX126x &radio,sensor::Sensor &sensor,const Mac &mac,const char *name){fake_mac=mac;device_namespace=std::string(name)+"/";n.set_scan_discovery(true);n.init(&radio,key,&sensor,true,"home",name);n.set_policy(14,3600000,10,22,2);nodes.push_back({&n,&radio,device_namespace});device_namespace.clear();multi_step(g,gr,nodes,100000);};
+ enroll(a,r0,sa,Mac{1,2,3,4,5,91},"adaptive-a");enroll(b,r1,sb,Mac{1,2,3,4,5,92},"adaptive-b");assert(g.online_nodes()==2&&a.associated()&&b.associated());
+ assert(!g.start_adaptive_trial(false));g.set_adaptive_network(true);assert(!g.start_adaptive_trial(false));
+ Phy initial{868300,125,9,5,8};assert(g.request_profile(initial));multi_step(g,gr,nodes,40000);assert(g.active_phy()==initial&&radio_phy(r0)==initial&&radio_phy(r1)==initial);
+ assert(g.start_link_survey(0));assert(!g.request_profile(Phy{868300,125,8,5,8}));g.cancel_link_survey(0);
+ auto survey=[&](){for(unsigned i=0;i<2;++i){bool started=false;for(unsigned t=0;t<20&&!started;++t){started=g.start_link_survey(i);if(!started)multi_step(g,gr,nodes,1000);}assert(started);multi_step(g,gr,nodes,50000);assert(g.link_survey(i)->first==5&&g.link_survey(i)->paired==5);}};
+ auto begin=[&](bool frequency=false){bool started=false;for(unsigned t=0;t<20&&!started;++t){started=g.start_adaptive_trial(frequency);if(!started)multi_step(g,gr,nodes,1000);}assert(started);};
+ auto contains=[](const p::Messages &ms,const p::Message &m){return std::any_of(ms.begin(),ms.end(),[&](const auto &v){return v.type==m.type&&v.data==m.data;});};
+ survey();assert(g.state().adaptive_available&&contains(p::entities(g.state()),p::adaptive_button(false))&&contains(p::states(g.state()),p::adaptive_state(g.state())));assert(!g.start_adaptive_trial(true));
+ adaptive_sim=true;adaptive_sf=8;adaptive_weak=false;adaptive_verifies=0;
+ // Explicit native request selects the current recommendation, not a caller-supplied PHY.
+ p::Bytes btn;p::fixed_field(btn,1,p::entity_key("proxy_adaptive_phy"));g.queue_command({62,btn});if(!g.migrating())begin();
+ auto old_pref=nvs_values.at("lap_channel/preferred");
+ for(unsigned t=0;t<5000&&g.migrating();++t){multi_step(g,gr,nodes,10);if(adaptive_verifies<4)assert(nvs_values.at("lap_channel/preferred")==old_pref);}
+ assert(!g.migrating()&&adaptive_verifies==4&&g.active_phy().sf==8&&g.adaptive_status().find("Committed: two VERIFY")==0&&radio_phy(r0)==g.active_phy()&&radio_phy(r1)==g.active_phy());
+ assert(!g.start_adaptive_trial(false));multi_step(g,gr,nodes,20000);
+ survey();adaptive_sf=7;adaptive_weak=true;adaptive_verifies=0;old_pref=nvs_values.at("lap_channel/preferred");begin();multi_step(g,gr,nodes,60000);
+ assert(!g.migrating()&&adaptive_verifies>=1&&g.active_phy().sf==8&&g.adaptive_status().find("Rolled back")==0&&nvs_values.at("lap_channel/preferred")==old_pref);
+ adaptive_sim=false;adaptive_weak=false;multi_step(g,gr,nodes,400000);assert(g.online_nodes()==2&&radio_phy(r0)==g.active_phy()&&radio_phy(r1)==g.active_phy());
+ // Inject synthetic passive observations into the aggregation store, not a
+ // physical scan. Both backends can exercise the same candidate selection.
+ survey();lora_api_gateway::RfAggregation::Bins bins{};for(unsigned i=0;i<10;++i){bins[i*4]=220;bins[i*4+1]=210;bins[i*4+2]=230;bins[i*4+3]=0;}bins[4*4+3]=75;
+ assert(g.inject_rf(0,bins)&&g.inject_rf(1,bins)&&g.record_local_rf(bins,clock_ms));
+ adaptive_sim=true;adaptive_verifies=0;begin(true);multi_step(g,gr,nodes,50000);
+ assert(!g.migrating()&&adaptive_verifies==4&&g.active_phy().khz==868150&&g.active_phy().sf==8&&radio_phy(r0)==g.active_phy()&&radio_phy(r1)==g.active_phy());
+ survey();adaptive_drop_verify=true;adaptive_dropped=0;adaptive_verifies=0;old_pref=nvs_values.at("lap_channel/preferred");begin();multi_step(g,gr,nodes,60000);
+ assert(!g.migrating()&&adaptive_dropped==1&&adaptive_verifies>=2&&g.active_phy().sf==8&&g.active_phy().khz==868150&&g.adaptive_status().find("Rolled back")==0&&nvs_values.at("lap_channel/preferred")==old_pref);
+ adaptive_sim=false;multi_step(g,gr,nodes,400000);assert(g.online_nodes()==2&&radio_phy(r0)==g.active_phy()&&radio_phy(r1)==g.active_phy());
+ std::cout<<"PASS: coordinated channel trial with injected complete RF observations; loss of first VERIFY receipt triggers rollback even after retry\n";
+ // Fault only the durable preference write, not airtime or replay storage.
+ survey();old_pref=nvs_values.at("lap_channel/preferred");fail_preference_once=true;preference_faults=0;begin();multi_step(g,gr,nodes,60000);
+ assert(preference_faults==1&&!fail_preference_once&&!g.migrating()&&g.active_phy().sf==8&&nvs_values.at("lap_channel/preferred")==old_pref);
+ multi_step(g,gr,nodes,400000);assert(g.online_nodes()==2&&radio_phy(r0)==g.active_phy()&&radio_phy(r1)==g.active_phy());
+ std::cout<<"PASS: adaptive durable preference write failure retains old PHY and recovers both members\n";
+ // Expire the receiving node's lease between loop and authenticated RX.
+ survey();expire_trial_on=Operation::ProfileVerify;expired_trial_faults=0;begin();multi_step(g,gr,nodes,60000);
+ assert(expired_trial_faults==1&&!g.migrating()&&g.active_phy().sf==8&&nvs_values.at("lap_channel/preferred")==old_pref);
+ multi_step(g,gr,nodes,400000);assert(g.online_nodes()==2&&radio_phy(r0)==g.active_phy()&&radio_phy(r1)==g.active_phy());
+ std::cout<<"PASS: expired node lease at VERIFY RX boundary rejects candidate and recovers\n";
+ // A late FINALIZE must not be accepted, but the gateway decision is already durable.
+ survey();expire_trial_on=Operation::ProfileFinalize;expired_trial_faults=0;begin();multi_step(g,gr,nodes,60000);
+ assert(expired_trial_faults==1&&!g.migrating()&&g.active_phy().sf==7&&nvs_values.at("lap_channel/preferred")!=old_pref&&g.adaptive_status().find("Committed: finalization incomplete")==0);
+ multi_step(g,gr,nodes,400000);assert(g.online_nodes()==2&&radio_phy(r0)==g.active_phy()&&radio_phy(r1)==g.active_phy());
+ std::cout<<"PASS: expired node lease at FINALIZE RX boundary preserves durable new PHY and reconciles both members\n";
+
+ fake_mac={1,2,3,4,5,6};air.clear();std::cout<<"PASS: opt-in coordinated adaptive SF trial, two fresh VERIFY rounds before persistence, weak-link rollback, old PHY recovery, native controls and fresh-evidence guard\n";
+}
+// Maximum supported registry size, generous simulated test budget, no physical RF claims.
+static void test_adaptive_eight(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();
+ sx126x::SX126x gr;std::array<sx126x::SX126x,8> radios;std::array<Node,8> devices;std::array<sensor::Sensor,8> sensors;
+ Gateway g;g.set_scan_discovery(true);g.init(&gr,key,1);g.set_discovery(true,true,"home");g.set_policy(14,3600000,2);g.observe_local_power(10);g.set_adaptive_network(true);
+ std::vector<SimPeer> nodes;
+ for(unsigned i=0;i<8;++i){auto name="eight-"+std::to_string(i);fake_mac={1,2,3,4,6,uint8_t(i+1)};device_namespace=name+"/";sensors[i].state=float(i);devices[i].set_scan_discovery(true);devices[i].init(&radios[i],key,&sensors[i],true,"home",name);devices[i].set_policy(14,3600000,10,22,2);nodes.push_back({&devices[i],&radios[i],device_namespace});device_namespace.clear();multi_step(g,gr,nodes,100000);assert(g.registered_nodes()==i+1&&g.online_nodes()==i+1);}
+ Phy initial{868300,125,9,5,8};bool started=false;for(unsigned i=0;i<60&&!started;++i){started=g.request_profile(initial);if(!started)multi_step(g,gr,nodes,1000);}assert(started);
+ multi_step(g,gr,nodes,120000);assert(!g.migrating()&&g.active_phy()==initial&&g.online_nodes()==8);for(auto &r:radios)assert(radio_phy(r)==initial);
+ for(unsigned i=0;i<8;++i){started=false;for(unsigned j=0;j<30&&!started;++j){started=g.start_link_survey(i);if(!started)multi_step(g,gr,nodes,1000);}assert(started);multi_step(g,gr,nodes,50000);assert(g.link_survey(i)->first==5&&g.link_survey(i)->paired==5);}
+ adaptive_sim=true;adaptive_sf=8;adaptive_weak=false;adaptive_verifies=0;
+ started=false;for(unsigned i=0;i<60&&!started;++i){started=g.start_adaptive_trial(false);if(!started)multi_step(g,gr,nodes,1000);}assert(started);
+ const auto prior=nvs_values.at("lap_channel/preferred");const auto at=clock_ms;
+ while(g.migrating()&&uint32_t(clock_ms-at)<180000){multi_step(g,gr,nodes,10);if(adaptive_verifies<16)assert(nvs_values.at("lap_channel/preferred")==prior);}
+ assert(!g.migrating()&&g.active_phy().sf==8&&adaptive_verifies==16&&g.adaptive_status().find("Committed: two VERIFY")==0);
+ for(auto &r:radios)assert(radio_phy(r)==g.active_phy());
+ std::cout<<"PASS: eight-node coordinated SF migration, 16 VERIFY commands before durable decision, all radios restored to common operating PHY ("<<clock_ms-at<<" simulated ms)\n";
+ adaptive_sim=false;fake_mac={1,2,3,4,5,6};air.clear();
+}
+static void test_traffic_multi(const Key &key){
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();
+ sx126x::SX126x gr,r0,r1;Gateway g;g.init(&gr,key,1);g.set_discovery(true,true,"home");
+ Node a,b;sensor::Sensor sa,sb;sa.state=1;sb.state=2;std::vector<SimPeer> nodes;
+ auto enroll=[&](Node &n,sx126x::SX126x &radio,sensor::Sensor &sensor,const Mac &mac,const char *name){fake_mac=mac;device_namespace=std::string(name)+"/";n.init(&radio,key,&sensor,true,"home",name);nodes.push_back({&n,&radio,device_namespace});device_namespace.clear();multi_step(g,gr,nodes,15000);};
+ enroll(a,r0,sa,Mac{1,2,3,4,5,81},"traffic-a");enroll(b,r1,sb,Mac{1,2,3,4,5,82},"traffic-b");assert(a.associated()&&b.associated());
+ const auto now=clock_ms;a.force_snapshot();b.force_snapshot();for(auto &n:nodes){device_namespace=n.ns;n.node->loop();}device_namespace.clear();
+ // The scheduler hashes the pre-increment sequence; calculate expected with the
+ // previous sequence through the deadline bounds rather than driver timing.
+ assert(a.periodic_due()-now>=180000&&a.periodic_due()-now<=185000);
+ assert(b.periodic_due()-now>=180000&&b.periodic_due()-now<=185000);
+ assert(a.periodic_due()!=b.periodic_due());
+ multi_step(g,gr,nodes,15000);
+ g.power_at(0,8);g.power_at(1,9);multi_step(g,gr,nodes,10000);assert(a.power()==8&&b.power()==9);
+ fake_mac={1,2,3,4,5,6};air.clear();std::cout<<"PASS: two real node schedulers dephase simultaneous periodic deadlines; both ordinary command queues served\n";
+}
+static void test_runtime_ota_tx(const Key &key){
+ using namespace esphome::lora_api_wire::ota;
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={1,2,3,4,5,6};ota_down=ota_up=0;ota_after_command=false;
+ sx126x::SX126x gr,nr;Gateway g;Node n;sensor::Sensor sensor;sensor.state=3.8;
+ g.init(&gr,key,1);g.set_discovery(true,true,"home");n.init(&nr,key,&sensor,true);
+ step(g,n,gr,nr,30000,key);assert(n.associated()&&g.radio_associated());
+ const auto &a=g.session();OtaSecureFrame gs(a.offer.mac,a.request.mac,a.offer.boot,a.request.boot,a.down,a.up,true),ns(a.request.mac,a.offer.mac,a.request.boot,a.offer.boot,a.up,a.down,false);
+ OtaMessage m;m.id.fill(5);m.op=OtaOp::Poll;m.request=1;Bytes down,up;assert(gs.send(m,down));m.op=OtaOp::Status;assert(ns.send(m,up));
+ assert(!g.stage_ota(up)&&!n.stage_ota(down)&&!g.stage_ota(down,AirtimeMode::Fast));
+ auto gw_before=g.airtime_used();g.power(8);assert(g.stage_ota(down)&&!g.stage_ota(down));
+ step(g,n,gr,nr,6000,key);assert(n.power()==8&&g.ota_state()==TxSlotState::Completed&&ota_down==1&&ota_after_command);
+ assert(g.airtime_used()>=gw_before+phy_airtime_ms(down.size(),radio_phy(gr)));
+ auto node_before=n.airtime_used();const auto telemetry_before=descriptor_count;
+ n.force_snapshot();assert(n.stage_ota(up));step(g,n,gr,nr,6000,key);
+ assert(descriptor_count>telemetry_before&&ota_telemetry_count_at>telemetry_before&&n.ota_state()==TxSlotState::Completed&&ota_up==1&&n.airtime_used()>=node_before+phy_airtime_ms(up.size(),radio_phy(nr)));
+ // The new atomic checkpoint covers aggregate and both bands.
+ assert(get32(nvs_blobs.at("lap_gw_air/airtime_v2").data()+8)>=g.airtime_used()&&get32(nvs_blobs.at("lap_node_air/airtime_v2").data()+8)>=n.airtime_used());
+ // Verify independent prepared-slot binding and wrap-safe expiry without radio TX.
+ RuntimeAirtime bound_budget;assert(bound_budget.restore("slot_test_air",clock_ms));RadioTx unused;OtaTxSlot slot;
+ assert(slot.offer(down,a,Phy{},true,AirtimeMode::Normal,clock_ms));auto changed=a;++changed.offer.seq;
+ assert(!slot.pump(clock_ms,changed,Phy{},ALL_CHANNELS,false,bound_budget,unused,&gr)&&slot.state()==TxSlotState::Invalidated&&bound_budget.used==0);
+ assert(slot.offer(down,a,Phy{},true,AirtimeMode::Normal,clock_ms));Phy moved{};moved.khz=868200;
+ assert(!slot.pump(clock_ms,a,moved,ALL_CHANNELS,false,bound_budget,unused,&gr)&&slot.state()==TxSlotState::Invalidated&&bound_budget.used==0);
+ assert(slot.offer(down,a,Phy{},true,AirtimeMode::Normal,UINT32_MAX-100));slot.expire(14900);assert(slot.state()==TxSlotState::Expired);
+#if LAP_NATIVE_ASYNC
+ // BUSY race after durable admission conservatively charges once; no repeated reservations.
+ m.op=OtaOp::Poll;m.request=2;assert(gs.send(m,down));auto charged=g.airtime_used();gr.reject_once=true;assert(g.stage_ota(down));
+ step(g,n,gr,nr,3000,key);assert(g.ota_state()==TxSlotState::DriverRejected&&ota_down==1&&g.airtime_used()==charged+phy_airtime_ms(down.size(),radio_phy(gr)));
+ // An accepted asynchronous transmission can still fail, without returning debt.
+ m.request=3;assert(gs.send(m,down));charged=g.airtime_used();gr.fail_once=true;assert(g.stage_ota(down));step(g,n,gr,nr,3000,key);
+ assert(g.ota_state()==TxSlotState::DriverFailed&&ota_down==1&&g.airtime_used()==charged+phy_airtime_ms(down.size(),radio_phy(gr)));
+#endif
+ m.op=OtaOp::Poll;m.request=4;assert(gs.send(m,down));g.deny_airtime();assert(g.stage_ota(down));
+ const auto before=g.airtime_used();step(g,n,gr,nr,16000,key);assert(g.ota_state()==TxSlotState::Expired&&ota_down==1&&g.airtime_used()==before);
+ std::cout<<"PASS: runtime OTA TX seam uses real gateway/node loops; ordinary command and telemetry first, shared debt, wrong direction and FAST rejected, session/PHY invalidation, rollover, expiry on exhausted budget; RX disabled\n";
+}
+static void test_runtime_fast_tx(const Key &key){
+ using namespace esphome::lora_api_wire::ota;
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={2,2,3,4,5,6};ota_down=ota_up=0;
+ sx126x::SX126x gr,nr;Gateway g;Node n;sensor::Sensor sensor;sensor.state=3.8;
+ g.init(&gr,key,1);g.set_discovery(true,true,"home");n.init(&nr,key,&sensor,true);
+ assert(g.set_fast_airtime_limit(360000)&&n.set_fast_airtime_limit(360000));
+ step(g,n,gr,nr,30000,key);assert(n.associated()&&g.radio_associated());
+ NvsFastStore store;FastMigration<NvsFastStore,Gateway> fast(store,g);assert(fast.recover());assert(!fast.begin(clock_ms,60000,false));assert(fast.begin(clock_ms,60000,true));step(g,n,gr,nr,25000,key);fast.poll(clock_ms,[]{});assert(fast.ready(clock_ms));
+ assert(gr.frequency==869525000&&nr.frequency==869525000&&g.radio_associated()&&n.associated());
+ const auto &a=g.session();unsigned node_rx=0,gw_rx=0;
+ auto gh=[&](OtaSecureFrame &,const OtaMessage &m){assert(m.op==OtaOp::Status);++gw_rx;};
+ auto nh=[&](OtaSecureFrame &,const OtaMessage &m){assert(m.op==OtaOp::Poll);++node_rx;};
+ assert(!g.arm_ota(gh)&&!n.arm_ota(nh));Key individual{};individual.fill(73);
+ for(unsigned i=0;i<a.request.mac.size();++i)g.set_ota_mac_byte(0,i,a.request.mac[i]);
+ for(unsigned i=0;i<individual.size();++i){g.set_ota_key_byte(0,i,individual[i]);n.set_ota_key_byte(i,individual[i]);}
+ auto gs=g.arm_ota(gh),ns=n.arm_ota(nh);assert(gs&&ns&&!g.arm_ota(gh)&&!n.arm_ota(nh));assert(!g.request_channel(868300));
+ OtaMessage m;m.id.fill(5);m.op=OtaOp::Poll;m.request=1;Bytes down,up;assert(gs->send(m,down));m.op=OtaOp::Status;assert(ns->send(m,up));
+ auto tampered=down;tampered.back()^=1;n.receive_packet(tampered,-93,9);assert(node_rx==0);
+ auto gw_before=g.airtime_used(),node_before=n.airtime_used();
+ assert(g.stage_ota(down,AirtimeMode::Fast));step(g,n,gr,nr,6000,key);
+ assert(n.stage_ota(up,AirtimeMode::Fast));step(g,n,gr,nr,6000,key);
+ assert(g.ota_state()==TxSlotState::Completed&&n.ota_state()==TxSlotState::Completed&&ota_down==1&&ota_up==1&&node_rx==1&&gw_rx==1);
+ // Replays never reach either consumer. A pause must preserve sequence state.
+ n.receive_packet(down,-93,9);g.receive_packet(up,-91,10);assert(node_rx==1&&gw_rx==1);
+ n.disarm_ota();m.op=OtaOp::Poll;m.request=2;Bytes second;assert(gs->send(m,second));n.receive_packet(second,-93,9);assert(node_rx==1);
+ assert(n.arm_ota(nh)==ns);n.receive_packet(down,-93,9);assert(node_rx==1);n.receive_packet(second,-93,9);assert(node_rx==2);
+ g.disarm_ota();assert(g.arm_ota(gh)==gs);g.receive_packet(up,-91,10);assert(gw_rx==1);
+ g.disarm_ota();n.disarm_ota();
+ assert(g.airtime_used()>=gw_before+phy_airtime_ms(down.size(),radio_phy(gr))&&n.airtime_used()>=node_before+phy_airtime_ms(up.size(),radio_phy(nr)));
+ assert(g.set_fast_airtime_limit(0)&&n.set_fast_airtime_limit(0));
+ assert(!g.stage_ota(down,AirtimeMode::Fast)&&!n.stage_ota(up,AirtimeMode::Fast));
+ assert(fast.finish(clock_ms,true));fast.poll(clock_ms,[]{});step(g,n,gr,nr,25000,key);fast.poll(clock_ms,[]{});assert(fast.state()==FastState::Idle&&gr.frequency==868300000&&nr.frequency==868300000);
+ FastMigration<NvsFastStore,Gateway> recovered(store,g);assert(recovered.recover()&&recovered.state()==FastState::Idle);
+ fake_mac={1,2,3,4,5,6};air.clear();std::cout<<"PASS: opt-in FAST TX through real gateway/node scheduler on 869525; individual credentials, authenticated RX, replay/tamper rejection, exclusive consumer and pause/resume, both drivers completed, disabled admission rejected\n";
+}
+static void test_boot_health_runtime(const Key &key){
+ using namespace esphome::lora_api_wire::ota;
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={2,2,3,4,5,6};ota_down=ota_up=0;
+ sx126x::SX126x gr,nr;Gateway g;Node n;sensor::Sensor sensor;sensor.state=3.8;
+ g.init(&gr,key,1);g.set_discovery(true,true,"home");n.init(&nr,key,&sensor,true);
+ step(g,n,gr,nr,30000,key);assert(n.associated()&&g.radio_associated());
+ Manifest candidate{};candidate.target=g.session().request.mac;candidate.release=42;candidate.image_size=8192;candidate.image_sha256.fill(7);
+ bool ready=false;assert(!n.begin_boot_health(candidate,1234)&&!g.arm_boot_health(0,candidate,[&]{return ready;})&&!g.request_boot_health(0,candidate,[&]{return ready;}));
+ Key individual{};individual.fill(73);for(unsigned i=0;i<candidate.target.size();++i)g.set_ota_mac_byte(0,i,candidate.target[i]);for(unsigned i=0;i<individual.size();++i){g.set_ota_key_byte(0,i,individual[i]);n.set_ota_key_byte(i,individual[i]);}
+ auto wrong=candidate;wrong.target[5]^=1;assert(!g.arm_boot_health(0,wrong,[&]{return ready;})&&!n.begin_boot_health(wrong,1234));
+ wrong=candidate;wrong.image_sha256[31]^=1;
+ assert(g.arm_boot_health(0,wrong,[&]{return ready;}));assert(n.begin_boot_health(candidate,1234));assert(!n.begin_boot_health(candidate,5678));
+ auto run=[&](unsigned duration){BootProof proof{};for(unsigned elapsed=0;elapsed<duration;elapsed+=500){proof=n.poll_boot_health();if(proof.challenge)break;step(g,n,gr,nr,500,key);}return proof;};
+ assert(!run(6000).challenge);ready=true;assert(!run(6000).challenge); // wrong digest even when ready
+ g.disarm_ota();ready=false;assert(g.arm_boot_health(0,candidate,[&]{return ready;}));assert(!run(6000).challenge);
+ ready=true;auto proof=run(15000);assert(proof.challenge==1234&&proof.association&&ota_up>=3&&ota_down>=1);
+ n.end_boot_health();assert(!n.poll_boot_health().challenge);
+ // New local challenge on the same association, retained nonce/replay state.
+ assert(n.begin_boot_health(candidate,5678));auto second=run(15000);assert(second.challenge==5678&&second.association==proof.association);
+ n.end_boot_health();g.disarm_ota();
+ assert(g.request_boot_health(0,candidate,[&]{return ready;}));assert(!g.request_boot_health(0,candidate,[&]{return ready;}));
+ step(g,n,gr,nr,241000,key);assert(n.begin_boot_health(candidate,7890));assert(!run(7000).challenge);n.end_boot_health();
+ assert(g.request_boot_health(0,candidate,[&]{return ready;}));assert(n.begin_boot_health(candidate,7891));assert(run(15000).challenge==7891);n.end_boot_health();g.end_boot_health();
+ fake_mac={1,2,3,4,5,6};air.clear();
+ std::cout<<"PASS: fixed gateway authorization expiry, no implicit extension and explicit reauthorization\n";
+ std::cout<<"PASS: authenticated boot health through real radio loops, missing credentials, wrong target/hash, gateway readiness, retry, new challenge and local disarm\n";
+}
+struct SimOtaStorage {
+ Bytes data;ota::Checkpoint ck{};bool present=false;
+ explicit SimOtaStorage(size_t n):data(n,0xff){}
+ bool open(){return true;}uint32_t capacity()const{return uint32_t(data.size());}uint32_t image_size()const{return capacity();}
+ ota::LoadCheckpoint load(ota::Checkpoint &out){out=ck;return present?ota::LoadCheckpoint::Present:ota::LoadCheckpoint::Missing;}
+ bool save(const ota::Checkpoint &v){ck=v;present=true;return true;}
+ bool write_block(uint32_t off,const uint8_t *p,size_t n){if(off>data.size()||n>data.size()-off)return false;std::copy_n(p,n,data.begin()+off);return true;}
+ bool read(uint32_t off,uint8_t *p,size_t n){if(off>data.size()||n>data.size()-off)return false;std::copy_n(data.data()+off,n,p);return true;}
+ bool hash_image(uint32_t n,ota::Digest &d){return n<=data.size()&&OpenSslCrypto{}.sha256(data.data(),n,d);}
+};
+struct SimBootBackend {
+ SimOtaStorage &base,&candidate;ota::BootRecord journal{};bool present=false;uint32_t run=1,boot=1;ota::ImageState next_state=ota::ImageState::Other;unsigned confirms=0,rollbacks=0;
+ bool exclusive_policy()const{return true;}bool rollback_ready()const{return true;}
+ uint32_t running()const{return run;}uint32_t selected()const{return boot;}uint32_t next()const{return run==1?2:1;}
+ uint32_t capacity(uint32_t addr)const{return addr==1?base.capacity():addr==2?candidate.capacity():0;}
+ ota::ImageState state(uint32_t addr)const{return addr==1?ota::ImageState::Confirmed:addr==2?next_state:ota::ImageState::Other;}
+ bool hash(uint32_t addr,uint32_t len,ota::Digest &out){return addr==1?base.hash_image(len,out):addr==2&&candidate.hash_image(len,out);}
+ template<class C>bool staged(const ota::SignedManifest &m,C &c){ota::Digest id{},expected{};uint32_t off=0;ota::Manifest decoded{};return candidate.present&&ota::decode_checkpoint(candidate.ck,id,off)&&ota::decode(m.data(),m.size(),decoded)&&off==decoded.image_size&&c.sha256(m.data(),ota::BODY_SIZE,expected)&&id==expected;}
+ template<class C>bool retire_stage(const ota::BootJournal&,C&){candidate.present=false;return true;}
+ ota::LoadCheckpoint load(ota::BootRecord &r){r=journal;return present?ota::LoadCheckpoint::Present:ota::LoadCheckpoint::Missing;}
+ bool save(const ota::BootRecord &r){journal=r;present=true;return true;}
+ bool select(uint32_t a){if(a!=next())return false;boot=a;return true;}
+ bool confirm(){++confirms;next_state=ota::ImageState::Confirmed;return true;}
+ bool rollback(){++rollbacks;boot=run=1;next_state=ota::ImageState::Other;return true;}
+ void restart(){run=boot;next_state=ota::ImageState::Pending;}
+};
+static void test_packed_local_runtime(const Key &key,const char *bundle_path,const char *pub_path,const char *base_path,const char *image_path,bool managed=false,bool fast_mode=false){
+ using namespace esphome::lora_api_wire::ota;
+ nvs_values.clear();nvs_blobs.clear();air.clear();clock_ms=0;device_namespace.clear();fake_mac={2,0,0,0,0,1};ota_down=ota_up=0;
+ auto old=read(base_path),image=read(image_path),pub=read(pub_path);OpenSslCrypto crypto;FixedLzma decoder;
+ Policy policy{"esp32-s3-devkitc-1",fake_mac,{},41,uint32_t(image.size()),true};std::copy(pub.begin(),pub.end(),policy.public_key.begin());
+ auto bundle=FirmwareBundle::open(FilePackageSource::open(bundle_path,100000),policy,crypto);assert(bundle);
+ SimOtaStorage base(old.size()),storage(image.size());base.data=old;Digest base_hash{};assert(base.hash_image(base.capacity(),base_hash)&&bundle->select(base.capacity(),base_hash).base_size()==base.capacity());
+ OtaOwnership owner;using Stage=PackedStagingRuntime<SimOtaStorage,OpenSslCrypto,SimOtaStorage,FixedLzma>;auto stage=std::make_shared<Stage>(storage,crypto,base,decoder,owner);
+ sx126x::SX126x gr,nr;Gateway g;Node n;sensor::Sensor sensor;sensor.state=3.8;g.init(&gr,key,1);g.set_discovery(true,true,"home");n.init(&nr,key,&sensor,true);
+ step(g,n,gr,nr,30000,key);assert(n.associated()&&g.radio_associated());
+ NvsFastStore fast_store;FastMigration<NvsFastStore,Gateway> fast(fast_store,g);assert(fast.recover());
+ const auto mode=fast_mode?AirtimeMode::Fast:AirtimeMode::Normal;
+ if(fast_mode){assert(managed&&g.set_fast_airtime_limit(360000)&&n.set_fast_airtime_limit(360000));assert(fast.begin(clock_ms,600000,true));step(g,n,gr,nr,25000,key);fast.poll(clock_ms,[]{});assert(fast.ready(clock_ms)&&gr.frequency==869525000&&nr.frequency==869525000);}
+
+ Key individual{};individual.fill(73);for(unsigned i=0;i<policy.target.size();++i)g.set_ota_mac_byte(0,i,policy.target[i]);for(unsigned i=0;i<individual.size();++i){g.set_ota_key_byte(0,i,individual[i]);n.set_ota_key_byte(i,individual[i]);}
+ NvsJobStore job_store;OtaSupervisor<NvsJobStore,Gateway> supervisor(job_store,g);
+ const std::string published=std::string(bundle_path)+".published";PosixBundleUpload upload(published,100000);
+ auto opener=[&](const Policy &p,OpenSslCrypto &c){return FirmwareBundle::open(FilePackageSource::open(published.c_str(),100000),p,c);};
+ OtaService service(supervisor,upload,opener,crypto);assert(service.recover()&&service.state()==SupervisorState::Empty);
+ auto incoming=read(bundle_path);assert(service.begin_upload(11,incoming.size(),clock_ms,true));assert(!service.append(12,0,incoming.data(),1,clock_ms,true));
+ for(size_t off=0;off<incoming.size();off+=211)assert(service.append(11,off,incoming.data()+off,std::min(size_t(211),incoming.size()-off),clock_ms,true));
+ assert(service.finish_upload(11,policy,clock_ms,true)&&read(published.c_str())==incoming);
+ assert(service.prepare(policy,base.capacity(),base_hash,mode,true));
+ SimBootBackend managed_boot{base,storage};using ManagedBoot=BootManager<SimBootBackend,OpenSslCrypto>;ManagedBoot managed_before(managed_boot,crypto,owner);
+ using Life=DeviceBootLifecycle<ManagedBoot,Node>;Life life(managed_before,n);NvsStageReceiptStore receipt;
+ using Device=DeviceOtaManager<Life,Node,Stage,OpenSslCrypto,NvsStageReceiptStore>;
+ unsigned managed_restarts=0;bool managed_local_ok=false;
+ Device device(life,n,stage,crypto,receipt,[&]{++managed_restarts;managed_boot.restart();n.rejoin_for_boot();});
+ Device *active_device=&device;
+ if(managed){assert(managed_before.provision(policy,41)==BootResult::Stable);assert(device.start(policy,clock_ms,777)==BootResult::Stable);assert(n.set_local_boot_tick([&](uint32_t t){active_device->tick(t,managed_local_ok);}));}
+ auto start=[&](){if(managed){assert(device.authorize_receive(clock_ms,600000,mode,true));device.tick(clock_ms,false);assert(n.packed_ota_active());}else assert(n.begin_packed_ota(stage,policy,mode));assert(!owner.acquire(OtaOwnership::Kind::Boot));assert(service.start(0,policy,true));};
+ start();assert(!g.begin_packed_ota(0,bundle,crypto,base.capacity(),base_hash,mode));
+ for(unsigned i=0;i<160&&g.packed_ota_committed()<4096;++i)step(g,n,gr,nr,500,key);
+ std::cerr<<"LOCAL PACKED checkpoint "<<g.packed_ota_committed()<<" state "<<int(g.packed_ota_state())<<" at "<<clock_ms<<" frames "<<ota_down<<"/"<<ota_up<<" slots "<<int(g.ota_state())<<"/"<<int(n.ota_state())<<" storage "<<storage.present<<"\n";
+ assert(g.packed_ota_committed()>=4096&&g.packed_ota_state()==LocalJobState::Running);
+ const auto saved=g.packed_ota_committed();assert(service.pause(true));if(managed)device.stop();else n.end_packed_ota();assert(service.recover()&&service.state()==SupervisorState::Pending);assert(g.packed_ota_state()==LocalJobState::Paused&&g.packed_ota_committed()==saved);
+ {auto lease=owner.acquire(OtaOwnership::Kind::Boot);assert(lease);}
+ if(managed){drop_verified_once=true;dropped_verified=0;}start();g.power(8);for(unsigned i=0;i<300&&g.packed_ota_state()==LocalJobState::Running;++i)step(g,n,gr,nr,500,key);
+ assert(g.packed_ota_state()==LocalJobState::Verified&&g.packed_ota_committed()==image.size()&&storage.data==image&&base.data==old&&n.power()==8);
+ service.tick(clock_ms);assert(service.state()==SupervisorState::Staged&&service.recover()&&service.state()==SupervisorState::Staged);
+ if(managed){
+  SignedManifest recovered{};StageReceipt r{};assert(device.verified()&&!device.fault()&&receipt.load(r)==LoadCheckpoint::Present&&decode_stage_receipt(r,recovered)&&recovered==bundle->manifest());
+  for(size_t i=0;i<r.size();++i){auto bad=r;bad[i]^=1;SignedManifest ignored{};assert(!decode_stage_receipt(bad,ignored));}
+  assert(n.packed_ota_active()&&n.remote_activation_active()&&dropped_verified==1&&!drop_verified_pending);
+  assert(!service.arm_activation(0,policy,456,false,[]{return true;}));
+  bool ready=false;assert(service.arm_activation(0,policy,456,true,[&]{return ready;}));
+  for(unsigned i=0;i<100&&!managed_restarts;++i)step(g,n,gr,nr,250,key);
+  assert(managed_restarts==1&&!n.associated());
+  ManagedBoot post_boot(managed_boot,crypto,owner);Life post(post_boot,n);Device post_device(post,n,stage,crypto,receipt,[&]{assert(false);});active_device=&post_device;
+  assert(post_device.start(policy,clock_ms,0x1010203040506070ULL)==BootResult::AwaitingHealth);
+  step(g,n,gr,nr,7000,key);assert(post.state()==BootResult::AwaitingHealth&&!managed_boot.confirms);
+  ready=true;
+  if(fast_mode){for(unsigned i=0;i<400&&!n.associated()&&post.state()==BootResult::AwaitingHealth;++i)step(g,n,gr,nr,250,key);}
+  else step(g,n,gr,nr,30000,key);
+  assert(n.associated()&&post.state()==BootResult::AwaitingHealth&&!managed_boot.confirms);managed_local_ok=true;
+  for(unsigned i=0;i<(fast_mode?720u:120u)&&post.state()==BootResult::AwaitingHealth;++i)step(g,n,gr,nr,250,key);
+  assert(post.state()==BootResult::Confirmed&&managed_boot.confirms==1&&!storage.present);supervisor.end_staged_health();
+  assert(service.begin_reconcile(0,policy,456,true));
+  for(unsigned i=0;i<240&&service.state()==SupervisorState::Staged;++i){step(g,n,gr,nr,250,key);service.poll_reconcile(policy,true);}
+  assert(service.state()==SupervisorState::Confirmed&&service.recover()&&service.state()==SupervisorState::Confirmed);post_device.stop();
+  assert(!post_device.authorize_recovery(clock_ms)); // stale receipt cannot bypass floor/checkpoint
+  if(fast_mode){assert(fast.finish(clock_ms,true));fast.poll(clock_ms,[&]{service.pause(true);});step(g,n,gr,nr,25000,key);fast.poll(clock_ms,[&]{service.pause(true);});assert(fast.state()==FastState::Idle&&gr.frequency==868300000&&nr.frequency==868300000&&service.state()==SupervisorState::Confirmed);std::cout<<"PASS: full managed FAST OTA migrated high, staged, remotely activated, rejoined, confirmed, reconciled, then coordinated return to original low profile\n";}
+
+  std::cout<<"PASS: autonomous node manager verified manifest persisted before activation, same RX route, lost first VERIFIED reply recovered, automatic boot health and installed report, stale receipt refused, 200 corruptions rejected; no manual manifest handoff\n";
+  fake_mac={1,2,3,4,5,6};air.clear();return;
+ }
+ n.end_packed_ota();{auto lease=owner.acquire(OtaOwnership::Kind::Boot);assert(lease);}
+ // Integrate boot lifecycle with actual radio loops; bootloader/partition transition is a stub.
+ SimBootBackend boot{base,storage};using Manager=BootManager<SimBootBackend,OpenSslCrypto>;Manager manager(boot,crypto,owner);
+ assert(manager.provision(policy,41)==BootResult::Stable);DeviceBootLifecycle<Manager,Node> before(manager,n);assert(before.start(policy,clock_ms,99)==BootResult::Stable);
+ for(unsigned i=0;i<100&&!n.boot_activation_ready();++i)step(g,n,gr,nr,250,key);
+ assert(n.boot_activation_ready());bool ready=false;BootHealthIdentity candidate_identity{};assert(installed_identity(bundle->manifest(),crypto,candidate_identity));
+ unsigned restarts=0;auto activate=[&]{assert(before.activate(policy,bundle->manifest(),true,[&]{++restarts;boot.restart();n.rejoin_for_boot();}));};
+ assert(!service.arm_activation(0,policy,456,false,[&]{return ready;}));
+ // A valid encrypted command cannot arm the node remotely.
+ assert(service.arm_activation(0,policy,123,true,[&]{return ready;}));step(g,n,gr,nr,2500,key);assert(!restarts);supervisor.end_staged_health();
+ for(unsigned i=0;i<100&&!n.boot_activation_ready();++i)step(g,n,gr,nr,250,key);
+ auto wrong_candidate=candidate_identity;wrong_candidate.digest[0]^=1;assert(n.arm_remote_activation(wrong_candidate,activate));
+ assert(service.arm_activation(0,policy,234,true,[&]{return ready;}));step(g,n,gr,nr,2500,key);assert(!restarts);supervisor.end_staged_health();n.end_remote_activation();
+ for(unsigned i=0;i<100&&!n.boot_activation_ready();++i)step(g,n,gr,nr,250,key);
+ assert(n.arm_remote_activation(candidate_identity,activate));assert(!n.arm_remote_activation(candidate_identity,activate));
+ assert(service.arm_activation(0,policy,456,true,[&]{return ready;}));
+ for(unsigned i=0;i<100&&!restarts;++i)step(g,n,gr,nr,250,key);
+ assert(restarts==1&&!n.associated());
+ Manager after_manager(boot,crypto,owner);DeviceBootLifecycle<Manager,Node> after(after_manager,n);assert(after.start(policy,clock_ms,0x1010203040506070ULL)==BootResult::AwaitingHealth);
+ bool local_ok=false;assert(n.set_local_boot_tick([&](uint32_t now){after.poll(now,local_ok);}));assert(!n.set_local_boot_tick([](uint32_t){}));
+ step(g,n,gr,nr,7000,key);assert(after.state()==BootResult::AwaitingHealth&&!boot.confirms);
+ ready=true;step(g,n,gr,nr,30000,key);assert(n.associated()&&after.state()==BootResult::AwaitingHealth&&!boot.confirms);local_ok=true;
+ for(unsigned i=0;i<120&&after.state()==BootResult::AwaitingHealth;++i)step(g,n,gr,nr,250,key);
+ assert(after.state()==BootResult::Confirmed&&boot.confirms==1&&!boot.rollbacks&&!storage.present);BootJournal j{};assert(decode_boot(boot.journal,j)&&j.floor==42&&j.installed==bundle->manifest());supervisor.end_staged_health();
+ SignedManifest installed{};assert(after.installed(installed)&&installed==bundle->manifest());BootHealthIdentity identity{};assert(installed_identity(installed,crypto,identity));
+ auto incorrect=identity;incorrect.digest[0]^=1;assert(n.arm_installed_report(incorrect));
+ assert(!service.begin_reconcile(0,policy,123,false));assert(service.begin_reconcile(0,policy,123,true));
+ step(g,n,gr,nr,12000,key);assert(!service.poll_reconcile(policy,true)&&service.state()==SupervisorState::Staged);
+ service.end_reconcile(true);n.end_installed_report();assert(n.arm_installed_report(identity));assert(service.begin_reconcile(0,policy,456,true));
+ for(unsigned i=0;i<240&&service.state()==SupervisorState::Staged;++i){step(g,n,gr,nr,250,key);service.poll_reconcile(policy,true);}
+ assert(service.state()==SupervisorState::Confirmed&&service.recover()&&service.state()==SupervisorState::Confirmed);n.end_installed_report();
+ std::cout<<"PASS: signed installed-manifest query rejects wrong identity; authenticated post-confirmation reconciliation persists CONFIRMED through actual scheduler and reload\n";
+ std::cout<<"PASS: authenticated remote activation and staged-manifest gateway boot health, node loop lifecycle, re-association, local health gate and confirmed release on simulated bootloader\n";
+ fake_mac={1,2,3,4,5,6};air.clear();std::cout<<"PASS: persistent NVS supervisor and local packed runtime signed delta from file via both actual schedulers, pause/resume at "<<saved<<" bytes, ordinary command served, final "<<image.size()<<" bytes byte-identical; OTA frames "<<ota_down+ota_up<<"\n";
+}
+int main(int argc,char **argv){
+ assert(argc==5);
  Key key{};key.fill(42);sx126x::SX126x gr,nr;sensor::Sensor sensor;sensor.state=3.8f;Gateway g;Node n;g.init(&gr,key,1);n.init(&nr,key,&sensor);
  step(g,n,gr,nr,18000,key);assert(g.state().online&&g.state().immediate&&g.state().max_power==14&&g.state().power.value==10);
  const auto telemetry_before=descriptor_count;
@@ -976,9 +1477,9 @@ int main(){
  std::cout<<"PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile\n";
  test_shared_survey(key);test_fast_monitor(key);test_site_survey(key);test_rf_bench(key);test_airtime_recovery(key);test_restart_admission(key);test_restart_hint(key,false);test_restart_hint(key,true);
  test_multi_restart_hint(key,false);test_multi_restart_hint(key,true);
- test_multi(key,false);test_multi(key,true);test_phy_migration(key);test_scan_profiles(key);
+ test_adaptive_network(key);test_adaptive_eight(key);test_traffic_multi(key);test_runtime_ota_tx(key);test_runtime_fast_tx(key);test_boot_health_runtime(key);test_packed_local_runtime(key,argv[1],argv[2],argv[3],argv[4]);test_packed_local_runtime(key,argv[1],argv[2],argv[3],argv[4],true);test_packed_local_runtime(key,argv[1],argv[2],argv[3],argv[4],true,true);test_multi(key,false);test_multi(key,true);test_phy_migration(key);test_scan_profiles(key);
  test_transaction_restart(key,false,false);test_transaction_restart(key,false,true);test_transaction_restart(key,true,false);test_transaction_restart(key,true,true);
- test_auto_catalog(key);test_typed_catalog(key);test_lab_channels(key);test_actuators(key);test_extended_catalog(key);test_event_updates(key);test_delta_updates(key);test_select_thresholds(key);test_light(key);test_cover(key);test_wide_phy(key);
+ test_auto_catalog(key);test_typed_catalog(key);test_lab_channels(key);test_actuators(key);test_extended_catalog(key);test_event_updates(key);test_delta_updates(key);test_select_thresholds(key);test_light(key);test_cover(key);test_climate(key);test_climate_dual(key);test_additional_actuators(key);test_property_updates(key);test_wide_phy(key);test_rc1_recovery(key);test_distributed_link_survey(key);test_power_trial(key);test_passive_survey(key);test_link_survey_multi(key);
  std::cout<<"PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection\n";
  std::cout<<"PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend "<<RadioTx::mode()<<"\n";
 }

@@ -1,6 +1,16 @@
-# Future: OTA over LoRa
+# OTA over LoRa — design and development status
 
-Not implemented in 0.4.2. The tracker remains USB-updatable; the physical gateway continues to use its original Wi-Fi OTA.
+**Current: 0.8.0-alpha16.** See [network upload and FAST](ota-network-fast-080-alpha16.md). Host TLS reference, bounded ingress and durable coordinated FAST return intent. No production target listener/automatic owner; target and physical gates remain.
+
+**Previous: 0.8.0-alpha15.** See [target integration](ota-target-080-alpha15.md). Fixed raw LZMA1 decoder and explicit ESP32 composition verified on host/API stubs, no real target build or automatic startup. Exclusive application-controlled rollback and other writers must still be verified.
+
+**Previous: 0.8.0-alpha14.** See [autonomous device manager](ota-device-manager-080-alpha14.md). The host owner persists the exact verified manifest before VERIFIED, can accept ACTIVATE without disarming the verified RX endpoint, and automatically offers installed reports after confirmation. Target startup composition, exclusive rollback/flash policy and authenticated LAN ingress are still open.
+
+**Previous: 0.8.0-alpha13.** See [authenticated remote activation](ota-activation-080-alpha13.md). The host-qualified C++ path now includes packed transfer, persistent service, individually authenticated STAGED activation with explicit local permit, and post-boot CONFIRMED reconciliation. Actual LAN endpoint, target-owned manifest handoff/startup owner, compact LZMA SDK, exclusive safe_mode/flash policy and physical qualification are still open. Production OTA activation remains disabled.
+
+## Historical alpha5 design baseline
+
+Live firmware transfer remains disabled in 0.8.0-alpha5. The [compression foundation](ota-compression-080-alpha5.md) supports independently decoded sectors and raw fallback on host, not compressed radio framing. The [runtime TX seam and shared ledger](ota-runtime-080-alpha4b.md) now use the same persistent budget for normal and internally supplied OTA frames; public arming, live RX and operational FAST remain closed. The [ESP32 staging adapter and authenticated RX glue](ota-flash-080-alpha4.md) now exist but are host-qualified only, not wired to live radio. The [authenticated reference transport and budget manager](ota-transport-080-alpha3.md) are host-only. The [signed manifest foundation](secure-manifest-080-alpha1.md) and [resumable receiver](resumable-transfer-080-alpha2.md) are available for host tests. The tracker remains USB-updatable; the physical gateway continues to use its original Wi-Fi OTA.
 
 A future authenticated firmware-transfer protocol should stage a firmware image (not a full flash/bootloader image) and manifest, with target identity, firmware version, size, hash and signature. The receiver writes bounded, indexed chunks to an inactive ESP-IDF OTA partition, checkpoints safe progress, and returns selective acknowledgments. No boot-partition change occurs until the complete signed image has been validated. Verify battery level, partition size and supported hardware before erasing an inactive slot. Preserve the active image; configure and qualify bootloader rollback and radio reconnection confirmation before remote activation. If the platform cannot roll back automatically, require another recovery mechanism before enabling remote activation.
 

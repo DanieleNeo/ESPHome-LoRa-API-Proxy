@@ -1,0 +1,39 @@
+# BUILD ONLY. Never flash this qualification configuration.
+packages:
+  base: !include proxy.local.yaml
+# Load controls only in this opt-in qualification configuration.
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [lora_ota_controls]
+esphome:
+  name: lap-ota-gateway-test
+esp32:
+  flash_size: 8MB
+  partitions: docs/ota-partitions-gateway-8m.csv
+lora_api_gateway:
+  ota_node_credentials:
+    - mac: !secret lap_test_node_mac
+      key: !secret lap_test_node_key
+  ota_deployment:
+    board: esp32-s3-devkitc-1
+    target: !secret lap_test_node_mac
+    public_key: !secret lap_test_signing_public
+    minimum_release: 1
+    inactive_capacity: 1572864
+    bind_ip: 192.0.2.10
+    port: 8443
+    embedded_upload_key: !secret lap_test_upload_key
+    health_check: !lambda |-
+      return false;
+lora_ota_controls:
+  gateway_id: virtual_gateway
+  local_consent: !lambda |-
+    return false;
+  targets:
+    - board: esp32-s3-devkitc-1
+      target: !secret lap_test_node_mac
+      public_key: !secret lap_test_signing_public
+      minimum_release: 1
+      inactive_capacity: 1572864

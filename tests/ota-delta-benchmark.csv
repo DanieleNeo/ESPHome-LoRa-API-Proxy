@@ -1,0 +1,12 @@
+dataset,method,block_bytes,original_bytes,package_bytes,pct
+host_elf,LZMA1-dict4k,1024,72200,38471,53.284
+host_elf,LZMA1-dict4k,2048,72200,35579,49.278
+host_elf,LZMA1-dict4k,4096,72200,33493,46.389
+host_elf,LZMA1-dict4k,8192,72200,31933,44.229
+host_elf,LZMA1-dict4k,16384,72200,31101,43.076
+synthetic_mixed,LZMA1-dict4k,1024,1048613,322870,30.79
+synthetic_mixed,LZMA1-dict4k,2048,1048613,306882,29.266
+synthetic_mixed,LZMA1-dict4k,4096,1048613,295815,28.21
+synthetic_mixed,LZMA1-dict4k,8192,1048613,289517,27.61
+synthetic_mixed,LZMA1-dict4k,16384,1048613,279438,26.648
+synthetic_shifted,delta+LZMA1,4096,1048613,54347,5.183

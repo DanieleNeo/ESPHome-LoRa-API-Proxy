@@ -1,8 +1,12 @@
 #pragma once
 #include "esphome/components/sensor/sensor.h"
 #include <vector>
+#include "esphome/components/fan/fan.h"
+#include "esphome/components/lock/lock.h"
+#include "esphome/components/valve/valve.h"
 #include "esphome/components/light/light_state.h"
 #include "esphome/components/cover/cover.h"
+#include "esphome/components/climate/climate.h"
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/button/button.h"
 #include "esphome/components/number/number.h"
@@ -11,6 +15,10 @@
 #include "esphome/components/text_sensor/text_sensor.h"
 namespace esphome {
 struct Application {
+ std::vector<fan::Fan*> fans;const auto &get_fans()const{return fans;}
+ std::vector<lock::Lock*> locks;const auto &get_locks()const{return locks;}
+ std::vector<valve::Valve*> valves;const auto &get_valves()const{return valves;}
+ std::vector<climate::Climate*> climates;const auto &get_climates()const{return climates;}
  std::vector<cover::Cover*> covers;const auto &get_covers()const{return covers;}
  std::vector<light::LightState*> lights;const auto &get_lights()const{return lights;}
  std::vector<select::Select*> selects;const auto &get_selects()const{return selects;}

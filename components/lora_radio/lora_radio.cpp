@@ -29,13 +29,14 @@ void LoraRadio::setup(){
   ready_=backend_.ready();
   desired_.frequency_khz=active_.frequency_khz;desired_.bandwidth_khz=active_.bandwidth_khz;desired_.sf=active_.sf;desired_.cr=active_.cr;desired_.preamble=active_.preamble;
   if(!ready_ || !apply_local(backend_,desired_,active_,cap_)){error_="Radio configuration failed";ESP_LOGE(TAG,"%s",error_.c_str());}
+  if(gateway_)gateway_->observe_local_power(error_.empty()?int(active_.power):127);
   if(gateway_){candidate_channel_=gateway_->active_channel();auto p=gateway_->active_phy();desired_.sf=p.sf;desired_.bandwidth_khz=p.bw;desired_.cr=p.cr;desired_.preamble=p.preamble;}
   // ESPHome also accepts string and pointer states; explicitly select index zero.
   if(member_select_)member_select_->publish_state(size_t{0});
   if(member_action_sensor_)member_action_sensor_->publish_state("Idle - No membership action");
   publish_controls();
 }
-void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.6.0-alpha9: %s; %s",active_profile().c_str(),status().c_str());}
+void LoraRadio::dump_config(){ESP_LOGCONFIG(TAG,"LoRa Radio 0.8.0-alpha16: %s; %s",active_profile().c_str(),status().c_str());}
 void LoraRadio::stage(Profile p){if(!ready_)return;if(!p.valid(cap_)){error_="Invalid bootstrap profile or TX limit; change rejected";return;}desired_=p;saved_=false;error_.clear();}
 void LoraRadio::stage_frequency(float x){
  // The optional legacy Number stages the same candidate as the Select.
@@ -60,7 +61,8 @@ void LoraRadio::save_and_apply(){
   if(gateway_&&!gateway_->can_apply_local_power()){error_="Radio transaction in progress; retry";return;}
   if(!ready_||!backend_.ready()||desired_.power<-3||desired_.power>cap_){error_="Radio not ready or profile invalid";return;}
   Profile local;local.power=desired_.power;
-  if(!apply_local(backend_,local,active_,cap_)){error_="Radio configuration failed";return;}
+  if(!apply_local(backend_,local,active_,cap_)){if(gateway_)gateway_->observe_local_power(127);error_="Radio configuration failed";return;}
+  if(gateway_)gateway_->observe_local_power(active_.power);
   saved_=persist();error_=saved_?"":"NVS save failed; TX power applied but not persisted";
   ESP_LOGI(TAG,"%s",status().c_str());
 }

@@ -6,7 +6,7 @@ ROOT=Path(__file__).resolve().parents[1]
 class Loader(yaml.SafeLoader): pass
 Loader.add_constructor('!secret',lambda loader,node: ('secret',loader.construct_scalar(node)))
 def load(p): return yaml.load(p.read_text(encoding='utf-8'),Loader=Loader)
-for name, selected in [('proxy',['lora_api_gateway','lora_api_wire','lora_radio']),('tracker',['lora_api_node','lora_api_wire'])]:
+for name, selected in [('proxy',['lora_api_gateway','lora_api_wire','lora_radio']),('tracker',['lora_api_node','lora_api_wire','lora_survey_core'])]:
     remote=load(ROOT/f'{name}.yaml');local=load(ROOT/f'{name}.local.yaml')
     assert 'packages' not in remote and 'packages' not in local
     rc=remote.pop('external_components')[0];lc=local.pop('external_components')[0]
@@ -32,6 +32,8 @@ for name, selected in [('proxy',['lora_api_gateway','lora_api_wire','lora_radio'
         assert remote['api']==old['api'] and remote['ota']==old['ota']
         assert remote['wifi']==old['wifi']
         assert remote['lora_api_gateway']['mdns_discovery'] is True
+        assert remote['lora_api_gateway']['require_association'] is True
+        assert old['lora_api_gateway']['require_association'] is True
         assert remote['lora_api_gateway']['port']==6054
     print(f'PASS: {name} standalone remote/local equivalence, secrets, unchanged radio and hardware settings')
 print('PASS: no required packages; legacy package files still available')

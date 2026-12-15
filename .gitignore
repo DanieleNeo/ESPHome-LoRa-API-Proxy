@@ -25,3 +25,14 @@ __pycache__/
 .idea/
 .DS_Store
 Thumbs.db
+# OTA signing material (keep private keys outside the repository)
+*.pem
+*.key
+*.p12
+*.pfx
+*.lap
+
+# Local native qualification downloads and logs
+.lap-noise-downloads/
+lap-noise-dependencies.zip
+qualification-*.log

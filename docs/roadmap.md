@@ -32,13 +32,55 @@
 - 0.6.0-alpha5: extended 32-entity / 1280-byte catalog, native icon/category/state class, eight-fragment bounded reassembly and compatibility fallback. See [alpha5](extended-catalog-060-alpha5.md). User confirmed hardware operation.
 - 0.6.0-alpha6: authenticated per-entity delta updates on change, exact acknowledged baseline, periodic full-state refresh and descriptor recovery. See [alpha6](delta-state-060-alpha6.md). Target and RF qualification pending.
 - 0.6.0-alpha7: native authorized Select, numeric event thresholds and GPS movement threshold; host qualification, user reported operation OK. See [alpha7](select-thresholds-060-alpha7.md).
-- 0.6.0-alpha8: native Light, mode traits, compact target state, atomic commands and local transitions; target qualification pending. See [alpha8](native-light-060-alpha8.md).
+- 0.6.0-alpha8: native Light, mode traits, compact target state, atomic commands and local transitions; target qualification pending. See [alpha8](native-light-060-alpha8.md). User subsequently confirmed operation OK; last hardware baseline.
 - 0.6.0-alpha9: native Cover, compact state, queued STOP priority; host qualification, physical validation pending. See [alpha9](native-cover-060-alpha9.md).
-- 0.6.0-alpha10: native Climate.
-- 0.6.0-alpha11 (proposed): entity adapter registry and schema-driven serialization refactoring, backward compatibility qualification.
-- 0.6.x (proposed): adaptive compression and embedded codec benchmarking; see [design study](entity-abstraction-compression-060-alpha9.md), then further entity families.
+- 0.6.0-alpha10: native core Climate, single/dual targets and local qualification; physical validation pending. See [alpha10](native-climate-060-alpha10.md) and [cumulative hardware qualification](hardware-qualification-060.md). Remaining Climate fan/swing/preset/humidity support after the entity-engine refactor.
+- 0.6.0-alpha11: shared compile-time entity schema, node read/apply binding, native request mapping and common trait/state codec dispatch; golden alpha10 fixtures and host regression qualification. See [entity engine](entity-engine-060-alpha11.md). Hardware and distribution pending; property-level schema evolution is a separate future task.
+- 0.6.0-alpha12: bounded adaptive LZSS, airtime-driven full/delta selection and variable-width delta bitmap; [protocol optimization](adaptive-compression-060-alpha12.md). Host qualification passed; hardware and distribution pending. Pre-release backward compatibility not required.
+- 0.6.0-alpha13: shared fixed-width property engine, composite state deltas and sparse Light/Climate commands; [generic properties](generic-properties-060-alpha13.md). Local qualification passed; target/RF/distribution pending. Full-state/trait adapters remain specific.
+- 0.6.0-alpha14: native Fan, Lock and Valve, compact states and existing generic delta/command transport. [Additional actuators](additional-actuators-060-alpha14.md). Host qualification passed; target/RF/distribution pending. Writable Text, Water Heater, Fan presets and extended Climate features remain open.
+- 0.6.0-alpha15: bounded reassembly buffer, reduced transient catalog and fingerprint allocations, state-only metadata reuse; [performance and memory](performance-memory-060-alpha15.md). Target/RF/distribution pending.
+- 0.6.0-RC1: architectural consolidation: strict association default, persistence fault handling, bounded buffer lifetime, deterministic loss and recovery tests. [RC1](consolidation-060-rc1.md). Physical/target qualification pending.
+- 0.7.0-alpha1: on-demand authenticated bidirectional operational-link survey; [first increment](distributed-link-survey-070-alpha1.md). Remote spectrum sweeps and target qualification pending.
+- 0.7.0-alpha2: opt-in, bounded receive-only ten-centre sweep on legacy synchronous nodes, authenticated report and verified restoration; [remote passive survey](remote-passive-survey-070-alpha2.md). Native async scanning and full configurable spectrum sweeps remain open.
+- 0.7.0-alpha3: structured distributed RF observation store, freshness and aggregation; no automatic RF changes.
 - 0.7.0: distributed site survey and channel recommendations, multi-node scaling and qualification, per-node credentials, airtime budget, adaptive power and more efficient metadata/state updates.
 - 0.8.x / after reliable bidirectional transport: radio firmware transfer with resumable chunks, signature verification, inactive OTA partition, rollback and power/airtime safeguards. Prototype a native OTA ingress separately; never pretend the remote flash succeeded before confirmation.
 - 1.0.0: end-to-end stability and deployment qualification.
 
 Keep the API proxy isolated from the radio backend; favor native SX126x while sufficient. Review the breaking driver changes before targeting ESPHome 2026.12.x. The tracker is the first reference client, not a constraint on the component architecture. Discovery over LAN and discovery over LoRa are separate mechanisms.
+
+- 0.7.0-alpha3: bounded distributed passive RF measurement aggregation, optional compatible local input, equal source weighting and expiry; [aggregation](rf-aggregation-070-alpha3.md). Next: Link Quality Intelligence, then channel/PHY recommendation. Hardware and distribution pending.
+
+- 0.7.0-alpha4: per-peer descriptive Link Quality Intelligence with bounded fresh fixed-PHY evidence and statistical caution; [link quality](link-quality-070-alpha4.md). Next: Channel & PHY Recommendation (diagnostic only). Hardware and distribution pending.
+
+- 0.7.0-alpha5: [diagnostic channel and SF trial recommendations](channel-recommendation-070-alpha5.md). Next: TX power evidence and adaptive TX power control with conservative guards. BW/CR search and broader spectrum coverage remain open. Hardware and distribution pending.
+
+- 0.7.0-alpha6: [power-aware evidence and bounded opt-in node TX trials](adaptive-power-070-alpha6.md); shared gateway recommendation remains diagnostic. Continuous adaptive control, calibrated RF measurements and a safe sustained-power commitment policy remain open. Next: multi-node traffic optimization.
+
+- 0.7.0-alpha7: [bounded asynchronous traffic spacing and service-driven peer rotation](multi-node-traffic-070-alpha7.md). No collision sensing, TDMA or automatic network change; physical collision/load qualification and coordinated adaptive network remain open.
+
+- 0.7.0-alpha8: [opt-in coordinated candidate trials](coordinated-network-070-alpha8.md) using the existing group migration with two fresh VERIFY rounds and margin/power acceptance gates. Next: network consolidation, target/RF qualification, remaining continuous power control and per-node credentials.
+
+- 0.7.0-RC1: [network consolidation](network-consolidation-070-rc1.md), common lease guard and boundary fault injection. Individual root credentials, autonomous optimization, continuous power commitment, native async passive scanning and physical qualification remain open.
+- 0.8.0-alpha1: [signed manifest](secure-manifest-080-alpha1.md), host-verified admission foundation. No live OTA. Next: bounded resumable transfer state machine; individual RF credentials, persistent anti-rollback and target crypto qualification remain open. Dedicated OTA airtime policy must preserve hard per-subband budgets and ordinary control traffic.
+
+- 0.8.0-alpha2: [resumable transfer receiver](resumable-transfer-080-alpha2.md), storage interface and checkpoint codec verified on host. Next: authenticated transport and dedicated airtime policy, selective ACKs; actual target persistence/flash and anti-rollback remain gates.
+
+- 0.8.0-alpha3: [OTA reference transport and candidate budget manager](ota-transport-080-alpha3.md), host-only. Remaining integration gate: production OTA dispatch and shared scheduling/ledger wiring, per-node credentials, target flash and persistent release floor; complete alongside alpha4 before live OTA.
+
+- 0.8.0-alpha4: [ESP32 flash staging and authenticated RX adapter](ota-flash-080-alpha4.md), qualified on host stubs. Target build, exclusive runtime ownership, credential provisioning, persistent release floor and unified airtime/TX scheduling remain mandatory gates. Complete runtime integration before live RF staging; compression may be developed independently on host.
+
+- 0.8.0-alpha4b: [shared runtime ledger and internal TX seam](ota-runtime-080-alpha4b.md), host qualification. Existing durable accounting retained across upgrade; NORMAL and explicit LABORATORY admission share ordinary debt. Production FAST remains closed, RX still disabled, no public arming. Complete individual credentials/exclusive owner, RX/sender orchestration and independent subband migration before live OTA. Next: host firmware compression; these remaining integration gates remain explicit.
+
+- 0.8.0-alpha5: [independent-sector compression](ota-compression-080-alpha5.md), offline LZ4-HC and raw fallback, bounded decoder and signed transfer receiver ingress. Compare stronger codecs on actual ESP32 application images before final selection. Compressed fragmentation, individual credentials, exclusive OTA owner, live RX/sender, FAST migration and target validation remain open. Next: differential updates using independently reconstructable sectors.
+
+- 0.8.0-alpha12: [OTA service and installed firmware reconciliation](ota-service-080-alpha12.md). Serialized local service and confirmed installed identity through actual simulated radio loops. Next: concrete ESPHome target owner, authenticated ingress, remote activation and safe-mode exclusivity; no RC promotion without target build and hardware qualification.
+
+- 0.8.0-alpha13: [authenticated remote activation](ota-activation-080-alpha13.md). Host-qualified supervisor-to-node activation with explicit local permit, then simulated reboot/rejoin and installed identity reconciliation. Next: target-owned verified manifest handoff and startup owner, authenticated network ingress, compact SDK and exclusive ESPHome confirmation/writer policy; no RC promotion without target build and physical qualification.
+
+- 0.8.0-alpha14: [autonomous local device owner](ota-device-manager-080-alpha14.md), durable verified manifest handoff, same-route activation and recovery. Next: target composition and build gate (including compact LZMA SDK, safe_mode/flash writer exclusivity), then authenticated gateway LAN ingress and operational FAST migration. Host qualification only.
+
+- 0.8.0-alpha15: [fixed LZMA decoder and ESP32 target composition](ota-target-080-alpha15.md). Host/stub qualified, real target build still mandatory. Next: target build/startup policy and authenticated gateway upload / coordinated FAST migration (alpha16), then RC only after remaining integration gates and hardware qualification.
+
+- 0.8.0-alpha16: [authenticated network upload and coordinated FAST return intent](ota-network-fast-080-alpha16.md). TLS reference and local FAST coordinator; target listener and automatic owner still open. Next: target deployment integration and actual ESPHome build, not RC until gates are closed.

@@ -18,7 +18,7 @@ int main(){
  auto malformed=raw;malformed.push_back(0);assert(!decode_delta(malformed,base,42,decoded,bits));malformed=raw;malformed[10]|=8;assert(!decode_delta(malformed,base,42,decoded,bits));
  assert(!encode_delta(base,base,42,raw,mask));assert(!encode_delta(base,current,0,raw,mask));
  current.fields[2].text_valid=false;assert(encode_delta(base,current,43,raw,mask)&&decode_delta(raw,base,43,decoded,bits)&&!decoded.fields[2].text_valid);
- auto small=base;small.fields.resize(2);auto changed=small;changed.fields[1].value=1;assert(encode_delta(small,changed,3,raw,mask));raw[13]|=128;assert(!decode_delta(raw,small,3,decoded,bits));
+ auto small=base;small.fields.resize(2);auto changed=small;changed.fields[1].value=1;assert(encode_delta(small,changed,3,raw,mask));raw[10]|=128;assert(!decode_delta(raw,small,3,decoded,bits));
  small.extended=false;assert(!encode_delta(small,changed,3,raw,mask));
  Snapshot legacy{"a","A",{{"s","S","","",0,1}}};bool modern=false;assert(encode_modern(legacy,raw)&&!is_delta(raw)&&decode_snapshot(raw,decoded,modern));
  std::cout<<"PASS: delta typed values, bit 31, invalid state, exact baseline and schema, malformed/truncated masks, no-op rejection and one-character legacy hostname\n";

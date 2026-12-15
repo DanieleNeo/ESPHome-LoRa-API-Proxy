@@ -12,6 +12,7 @@ POLICY_SCHEMA = cv.Schema({
     cv.Optional('scan_modulations'): cv.ensure_list(cv.one_of(*SCAN_MODULATIONS, upper=True)),
     cv.Optional('allowed_operating_channels'): cv.ensure_list(cv.int_range(min=863075,max=869925)),
     cv.Optional('allow_lab_airtime_override', default=False): cv.boolean,
+    cv.Optional('fast_high_band_duty_cycle_percent', default=0): cv.float_range(min=0, max=10),
     cv.Optional('duty_cycle_percent', default=1): cv.float_range(min=0.01, max=100),
 })
 

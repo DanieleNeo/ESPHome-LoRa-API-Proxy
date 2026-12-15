@@ -1,0 +1,24 @@
+# Example entity IDs; verify the actual IDs in Home Assistant.
+# Load /local/lora-spectrum-card.js?v=080a17d10 as a module resource.
+type: custom:lora-ota-card
+target_select: select.loragw866_lora_ota_target
+job_state: sensor.loragw866_lora_ota_job_state
+fast_state: sensor.loragw866_lora_ota_fast_state
+selected_target: sensor.loragw866_lora_ota_selected_target
+progress: sensor.loragw866_lora_ota_progress
+upload_state: sensor.loragw866_lora_ota_upload_state
+result: sensor.loragw866_lora_ota_last_request
+buttons:
+  open_upload: button.loragw866_lora_ota_open_upload
+  close_upload: button.loragw866_lora_ota_close_upload
+  prepare_normal: button.loragw866_lora_ota_prepare_normal
+  prepare_fast: button.loragw866_lora_ota_prepare_fast
+  prepare_delta_normal: button.loragw866_lora_ota_prepare_delta_normal
+  prepare_delta_fast: button.loragw866_lora_ota_prepare_delta_fast
+  enter_fast: button.loragw866_lora_ota_enter_fast
+  start_resume: button.loragw866_lora_ota_start_resume
+  pause: button.loragw866_lora_ota_pause
+  return_fast: button.loragw866_lora_ota_return_fast
+  cancel: button.loragw866_lora_ota_cancel
+  activate: button.loragw866_lora_ota_activate
+  reconcile: button.loragw866_lora_ota_reconcile

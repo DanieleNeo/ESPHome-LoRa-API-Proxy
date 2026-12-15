@@ -1,0 +1,10 @@
+BENCHMARK SF9 BW125 (data only; raw payload incl delta header, RF airtime incl overhead)
+Light brightness: 23 -> 14 B; 360 -> 319 ms
+Cover position: 14 -> 13 B; 319 -> 319 ms
+Climate current temperature: 25 -> 16 B; 380 -> 339 ms
+Light ON/OFF command: 74 -> 31 B; 605 -> 401 ms
+Light brightness command: 74 -> 34 B; 605 -> 421 ms
+Light ON+RGB+brightness+transition command: 74 -> 51 B; 605 -> 503 ms
+Climate mode command: 42 -> 30 B; 462 -> 401 ms
+Climate target command: 42 -> 33 B; 462 -> 421 ms
+Climate mode+target command: 42 -> 34 B; 462 -> 421 ms

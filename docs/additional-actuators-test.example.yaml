@@ -1,0 +1,45 @@
+# Merge into existing node YAML only for the later cumulative qualification.
+# All three entities are virtual: no GPIO, real lock, valve or motor is driven.
+fan:
+  - platform: template
+    id: test_fan
+    name: Test Fan
+    speed_count: 100
+    has_direction: true
+    has_oscillating: true
+    restore_mode: ALWAYS_OFF
+    on_state:
+      - logger.log: "Virtual fan state changed"
+    on_speed_set:
+      - logger.log: "Virtual fan speed changed"
+
+lock:
+  - platform: template
+    id: test_lock
+    name: Test Lock
+    optimistic: true
+    lock_action:
+      - logger.log: "Virtual lock LOCK"
+    unlock_action:
+      - logger.log: "Virtual lock UNLOCK"
+    open_action:
+      - logger.log: "Virtual lock OPEN"
+
+valve:
+  - platform: template
+    id: test_valve
+    name: Test Valve
+    device_class: water
+    optimistic: true
+    has_position: true
+    open_action:
+      - logger.log: "Virtual valve OPEN"
+    close_action:
+      - logger.log: "Virtual valve CLOSE"
+    stop_action:
+      - logger.log: "Virtual valve STOP"
+    position_action:
+      - logger.log: "Virtual valve POSITION"
+
+# Append test_fan, test_lock and test_valve to the existing
+# lora_api_node.export_actuators list. Do not replace that list.

@@ -1,4 +1,91 @@
-# ESPHome LoRa API Proxy — 0.6.0-alpha9
+# ESPHome LoRa API Proxy — 0.8.0-alpha17 (qualification candidate)
+
+**Current candidate: 0.8.0-alpha17.** Both FIX4 ESPHome 2026.11.3 / ESP-IDF 5.5.6 target builds and real native Python/Noise-C interoperability passed. Legacy OTA TLS adapters and certificate tooling are removed. A clean target rebuild of this candidate and hardware qualification remain required; do not flash the build-only fixtures. See [final qualification](docs/ota-qualification-080-alpha17.md).
+
+The development notes below describe their respective historical increments, not current prerequisites.
+
+
+**Qualification correction (dev10-fix4):** FIX3 gateway compiled successfully; radio-only node link requires explicit ECDSA/ECP support. Both OTA codegen paths now declare `require_mbedtls_ecp()` without TLS. Compile-only runner supports `--target node` or `--target gateway`. Actual FIX4 target rebuild still required.
+
+**Qualification correction (dev10-fix3):** isolate legacy TLS target adapters from ESPHome aggregate headers, and compile the Noise server/worker only for the opt-in gateway (native interoperability harness preserved). FIX2 integer portability correction included in the full snapshot. Actual target rebuild still required.
+
+**Qualification correction (dev10-fix1):** ordinary `proxy.yaml` / `proxy.local.yaml` use the same component list again; the build-only OTA gateway fixture explicitly imports `lora_ota_controls`. Runtime version remains dev10. See [qualification follow-up](docs/ota-qualification-dev10-fix1.md).
+
+**Current development increment: 0.8.0-alpha17-dev10 (candidate).** Optional OTA panel in the existing spectrum card or standalone Lovelace card, using the native gateway controls from dev9. Explicit confirmation of activation/cancel, authoritative job/FAST diagnostics, real Chromium regressions with simulated HA, and host gateway syntax. Actual ESP32, Noise interoperability and physical qualification remain blocked. See [OTA dashboard](docs/ota-dashboard-080-alpha17-dev10.md).
+
+
+**Previous increment: 0.8.0-alpha17-dev8 (candidate).** Optional embedded dedicated upload PSK with explicit local listener grant, app-controlled rollback compile gate and isolated compile-only target fixtures. Real Noise/ESPHome target build and hardware qualification remain blocked; no deployment. See [operational workflow](docs/ota-workflow-080-alpha17-dev8.md).
+
+**Previous increment: 0.8.0-alpha17-dev7 (candidate).** Hardened host record replies/deadlines, independent upload key generation, and real Noise-C/Python gateway interoperability harness. Host controls and selected regressions pass; actual Noise libraries are unavailable here, so cryptographic interop, target build and deployment remain blocked. Historical TLS fixtures are retained (not a fallback). See [Noise qualification](docs/ota-noise-qualification-080-alpha17-dev7.md).
+
+**Previous increment: 0.8.0-alpha17-dev6 (candidate).** Dedicated Noise PSK upload replaces active TLS path; historical TLS fixtures retained but not a fallback. One-command signed bundle preparation/optional upload. Host framing/lifecycle and regression qualification only; real Noise interoperability and target compilation blocked. Distribution suspended. See [Noise transport](docs/ota-noise-080-alpha17-dev6.md).
+
+**Previous increment: 0.8.0-alpha17-dev5.** Optional protected credential input and offline target partition preflight. Host qualification only; full provisioning, transport decision, real ESP32 build and physical qualification remain open. See [target readiness](docs/ota-target-readiness-080-alpha17-dev5.md).
+
+**Previous increment: 0.8.0-alpha17-dev3.** Optional gateway lifecycle/owner, candidate FreeRTOS TLS task, bounded lease, explicit runtime credentials and local certificate generator, owner poll latency guard. Host tests and declaration-stub syntax only; no actual ESPHome/ESP-IDF build, credential transport, flash isolation or physical qualification. Production deployment remains suspended. See [gateway lifecycle](docs/ota-gateway-lifecycle-080-alpha17-dev3.md).
+
+**Previous increment: 0.8.0-alpha17-dev2.** A/B persistent bundle storage, bounded TLS worker mailbox and experimental ESP32 Mbed TLS 3.6 server/explicit banked gateway composition. See [target TLS and storage](docs/ota-target-storage-080-alpha17-dev2.md).
+
+**Previous increment: 0.8.0-alpha17-dev1.** Node owner and host-qualified gateway composition. See [deployment integration](docs/ota-deployment-080-alpha17-dev1.md).
+
+**Previous increment: 0.8.0-alpha15.** Fixed-parameter raw LZMA1 decoder (no external decoder library) and explicit ESP32 device owner composition, qualified on host and target API stubs. Real ESPHome toolchain, automatic startup/writer exclusivity and physical validation remain release gates. See [target integration](docs/ota-target-080-alpha15.md).
+
+**Previous increment: 0.8.0-alpha14.** Local autonomous device owner, verified signed manifest receipt before VERIFIED, same-route remote activation, explicit recovery and automatic installed reporting. Host increment only; actual ESPHome startup and exclusive target integration remain open. See [device OTA manager](docs/ota-device-manager-080-alpha14.md).
+
+**Previous increment: 0.8.0-alpha13.** Individually authenticated remote activation of a STAGED signed manifest, explicit bounded local node permit, serialized callback outside RX and one-shot simulated restart/rejoin/confirmation. Host qualified only; no automatic ESPHome owner, network ingress, target SDK or physical bootloader qualification. See [remote activation](docs/ota-activation-080-alpha13.md).
+
+**Previous increment: 0.8.0-alpha12.** Serialized local OTA service, authenticated installed-manifest query and durable CONFIRMED reconciliation through both radio loops. Host qualified; no LAN endpoint, automatic remote activation, target boot owner or hardware qualification. See [OTA service](docs/ota-service-080-alpha12.md).
+
+**Previous increment: 0.8.0-alpha11.** Local device boot lifecycle, explicit activation/restart callback, exact STAGED manifest health authorization, bounded re-association across the gateway radio loop. Host qualified in tested scope; no automatic ESPHome boot owner, physical restart or network uploader. See [device lifecycle](docs/ota-device-080-alpha11.md).
+
+**Previous increment: 0.8.0-alpha10.** Persistent local OTA supervisor and bounded POSIX bundle upload core, NVS journal adapter, explicit reauthorization before resume. Host qualified; no actual ESPHome network uploader, automatic activation or target build. See [supervisor and upload core](docs/ota-supervisor-080-alpha10.md).
+
+**Previous increment: 0.8.0-alpha9.** Locally authorized file-backed packed sender/staging owner wired into both radio loops; shared airtime scheduler, same-association query correlation and authenticated boot-health exchange. Host qualified; no public upload, target boot supervisor, automatic activation or compact LZMA SDK target build. See [local runtime integration](docs/ota-local-runtime-080-alpha9.md).
+
+**Previous increment: 0.8.0-alpha8.** Local boot validation and persistent release/identity journal; signed staged image rehash, application-controlled confirmation gate, health proof contract, rollback deadline and crash reconciliation. Host and ESP-IDF stub qualification only. No live boot manager, authenticated health exchange wiring or public activation. See [boot validation](docs/ota-boot-080-alpha8.md).
+
+**Previous increment: 0.8.0-alpha7d.** File-backed signed bundle admission, random-access full/delta selection and pinned sender lifetime; read-only running partition identity from trusted image length; cooperative exclusive staging ownership. Host qualification only. No public upload, ESPHome filesystem mount, global OTA lock or boot activation. See [firmware management](docs/ota-firmware-management-080-alpha7d.md).
+
+**Previous increment: 0.8.0-alpha7c.** Independent qualified EU868 subband airtime with atomic migration from aggregate debt; authenticated, locally armed RX dispatch in gateway/node loops; packed sender/staging adapters accept authenticated messages. Host qualification only. No public OTA manager, exclusive flash ownership or activation. See [operational OTA integration](docs/ota-operational-080-alpha7c.md).
+
+**Previous increment: 0.8.0-alpha7b.** Host-qualified opt-in high-band FAST in the shared runtime TX scheduler, preserving all aggregate airtime debt; successful TX completion is distinct from admission. Static individual OTA credentials and association-bound key derivation; no automatic retune or live RX/activation. Independent band accounting, SDK target build and exclusive update ownership remain open. See [runtime FAST and credentials](docs/ota-runtime-080-alpha7b.md).
+
+**Previous increment: 0.8.0-alpha7.** Host-qualified authenticated packed OTA orchestration, exact base selection, selective record fragmentation, gateway TX-completion adapter and armed staging RX adapter. FAST is reference-budget only; live RX/sender, exclusive flash ownership, individual credentials and target SDK remain open. See [packed OTA orchestration](docs/ota-orchestration-080-alpha7.md).
+
+**Previous increment: 0.8.0-alpha6.** Independent sector differential updates, immutable base identity, raw LZMA1 reference backend and full-image fallback. Signed target verification and existing checkpoint preserved. Optional compact SDK adapter not yet built; no live compressed/delta framing or activation. See [delta updates](docs/ota-delta-080-alpha6.md).
+
+**Previous increment: 0.8.0-alpha5.** Independent 4 KiB sector compression, offline LZ4-HC package generator, bounded C++ decoder and signed receiver sector ingress. Raw fallback, durable decoded offset, final original SHA-256. Host-only; no compressed radio protocol or live OTA activation. See [firmware compression](docs/ota-compression-080-alpha5.md).
+
+**Previous increment: 0.8.0-alpha4b.** Common persistent runtime airtime counter and internal bounded OTA TX scheduler slot. Normal and explicit laboratory OTA admission share all ordinary debt; FAST remains disabled in the live scheduler. No public OTA arming or live RX dispatch. See [runtime integration](docs/ota-runtime-080-alpha4b.md).
+
+**Previous increment: 0.8.0-alpha4.** Inactive ESP32 partition staging adapter and authenticated RX staging dispatcher, qualified against host ESP-IDF/NVS stubs. Live OTA, target compilation, per-node credentials, unified live airtime, exclusive OTA ownership, durable release floor and activation remain open. See [flash staging](docs/ota-flash-080-alpha4.md).
+
+**Previous increment: 0.8.0-alpha3.** Host-qualified authenticated OTA reference protocol, selective acknowledgments, resumable sender/receiver and candidate durable subband budget manager. Live OTA is still disabled: the production scheduler, individual RF roots, target storage, persistent anti-rollback and boot integration remain gates. See [OTA transport](docs/ota-transport-080-alpha3.md).
+
+**Previous development candidate: 0.7.0-RC1.** Network consolidation: shared manual/adaptive migration lease guard, expired-trial RX rejection and diagnostic exclusion during migration. See [network consolidation](docs/network-consolidation-070-rc1.md) and [OTA feasibility](docs/ota-feasibility-080.md). Target and physical qualification remain mandatory; no autonomous initiation, no OTA implementation.
+
+**Previous increment: 0.7.0-alpha8.** Opt-in, explicitly started coordinated channel/SF trials with two fresh first-attempt VERIFY rounds per member, fixed-power and margin checks, and existing durable commit/recovery. No autonomous initiation. See [coordinated network](docs/coordinated-network-070-alpha8.md). Target and RF qualification pending.
+
+**Previous increment: 0.7.0-alpha7.** Bounded independent telemetry and snapshot retry spacing; transmission-driven peer rotation and priority for queued STOP and ordinary commands over link survey probes. No automatic RF changes. See [traffic scheduling](docs/multi-node-traffic-070-alpha7.md). Target and RF qualification pending.
+
+**Previous increment: 0.7.0-alpha5.** Diagnostic-only channel and single-step SF trial recommendations based on complete fresh evidence and local profile policy. No autonomous RF changes. See [channel recommendation](docs/channel-recommendation-070-alpha5.md). Target and RF qualification pending.
+
+**Previous increment: 0.7.0-alpha4.** Per-peer descriptive link quality evidence: round-trip confirmation fractions and Wilson lower bounds, minimum directional SNR margin and asymmetry, freshness and PHY/session checks. No autonomous RF changes. See [link quality](docs/link-quality-070-alpha4.md). Target and RF qualification pending.
+
+**Previous increment: 0.7.0-alpha3.** Bounded distributed passive RF aggregation, equal source weighting, observation expiry and native diagnostic network report. Optional compatible local gateway monitor input; no automatic RF changes. See [RF aggregation](docs/rf-aggregation-070-alpha3.md). Target and RF qualification pending.
+
+**Previous increment: 0.7.0-alpha2.** Adds an opt-in authenticated remote passive sweep on legacy synchronous SX126x nodes (ten fixed frequency centres, shared GFSK RSSI statistics, restore before report). The native async backend retains ordinary transport and link survey; remote passive scanning is not advertised. Include `lora_survey_core` in the node external component list. No NVS changes. Target/RF qualification pending. See [remote passive survey](docs/remote-passive-survey-070-alpha2.md), [distributed link survey](docs/distributed-link-survey-070-alpha1.md) and [qualification checklist](docs/hardware-qualification-060.md).
+
+
+**Previous candidate: 0.6.0-RC1.** Strict authenticated association is the default in the component and the reference gateway YAML. Upgrade gateway and all nodes together; do not rely on mixed alpha/RC firmware. Preserve NVS and keys (erasing epoch storage requires new keys). Target build, real Home Assistant and cumulative RF qualification remain pending. See [RC1 consolidation](docs/consolidation-060-rc1.md) and [qualification checklist](docs/hardware-qualification-060.md). The release notes below describe historical milestones, not upgrade instructions for RC1.
+
+0.6.0-alpha15 reduces transient heap allocations and copies in schema fingerprints, descriptor decoding, state-only gateway updates and fragment reassembly. Wire format and YAML/NVS settings are unchanged. See [performance and memory](docs/performance-memory-060-alpha15.md). Target and cumulative RF qualification pending.
+
+0.6.0-alpha13 adds a shared fixed-width property engine for Light, Cover and Climate state deltas, and sparse Light/Climate commands. Adaptive LZSS and airtime-based selection remain active. New delta and composite command markers replace previous layouts. Update gateway and all nodes together in the later cumulative deployment; no required YAML/NVS changes. See [generic properties](docs/generic-properties-060-alpha13.md).
+
+0.6.0-alpha11 centralizes entity schemas, runtime read/command adapters, trait/state dispatch and native command mapping without changing existing RF payloads. See [entity engine](docs/entity-engine-060-alpha11.md) and [cumulative hardware qualification](docs/hardware-qualification-060.md). No YAML or NVS changes.
+
+0.6.0-alpha10 adds the authorized core native Climate interface (HVAC modes, single/dual targets, current temperature, action and delta state); optional fan/swing/preset/humidity controls are deferred. See [native Climate](docs/native-climate-060-alpha10.md) and [cumulative hardware qualification](docs/hardware-qualification-060.md). Gateway-first upgrade.
 
 0.6.0-alpha9 adds authorized native Cover entities, three-byte state, position/tilt and prioritized queued STOP. Gateway-first upgrade; see [native Cover](docs/native-cover-060-alpha9.md) and [entity abstraction and compression study](docs/entity-abstraction-compression-060-alpha9.md). Remote STOP is not an emergency stop.
 

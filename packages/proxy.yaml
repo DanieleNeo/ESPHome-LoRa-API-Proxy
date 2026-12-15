@@ -51,7 +51,7 @@ lora_api_gateway:
   radio_discovery: true
   discovery_mode: RENDEZVOUS  # Or SCAN on both gateway and node.
   network_id: home
-  require_association: false
+  require_association: true
   id: virtual_gateway
   # The legacy package has no local radio manager; keep bootstrap power unchanged.
   radio_policy:

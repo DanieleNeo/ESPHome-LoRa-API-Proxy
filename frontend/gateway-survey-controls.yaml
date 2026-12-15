@@ -1,0 +1,12 @@
+type: entities
+title: LoRa Spectrum settings (stop monitor before editing)
+entities:
+  - select.loragw866_lora_survey_profile
+  - select.loragw866_lora_survey_bandwidth
+  - number.loragw866_lora_survey_start_frequency
+  - number.loragw866_lora_survey_end_frequency
+  - number.loragw866_lora_survey_frequency_step
+  - number.loragw866_lora_survey_occupancy_threshold
+  - number.loragw866_lora_survey_monitor_timeout
+  - number.loragw866_lora_survey_publication_fps
+  - sensor.loragw866_lora_survey_performance

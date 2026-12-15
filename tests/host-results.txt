@@ -1,4 +1,4 @@
-=== host ===
+=== host (exit 0) ===
 PASS: GNSS fix guard, codec, malformed/truncated data, duplicate IDs, header/nonce, reassembly, replay in RAM, timeout, API dispatch and framing
 PASS: mDNS record validation, publish, no duplicate, add/remove failure retry, DHCP/name change, service loss, offline/recovery (fake backend)
 PASS: profile bounds, encoding, local-only apply, failed backend, diagnostic IDs and availability
@@ -16,8 +16,42 @@ PASS: delta typed values, bit 31, invalid state, exact baseline and schema, malf
 PASS: Select descriptor/options, compact/delta, invalid option, schema binding, native API encoding, numeric and GPS thresholds
 PASS: Light descriptor, state, delta, schema, native API partial fields, atomic control, malformed data and capability validation
 PASS: Cover descriptor, state, delta, schema, native API commands, capability/range checks, malformed data
+PASS: Climate catalog, typed state, delta, missing state, atomic commands, ranges, modes, dual target and malformed frames
+PASS: schema registry, native command mapping, cross-kind rejection, legacy limits and shared state comparison
+PASS: compact delta bitmap 1-4 bytes, all 32 catalog sizes, obsolete marker rejected
+PASS: adaptive LZSS round-trip, strict airtime gain, raw fallback (3747 compressed cases / 5120), bounded malformed/truncated inputs and 20000 fuzz cases
+PASS: exhaustive property bitmaps (2047 Light, 7 Cover, 31 Climate, 1023 Light command, 15 Climate command), atomic multi-byte properties, exact merge and truncation
+PASS: validated composite delta reconstruction, unavailable/recovery, legacy marker rejection, 20000 fuzz cases
+PASS: sparse command round trips (1023 Light, 9 Climate), truncation, absent values, old marker rejection
+BENCHMARK SF9 BW125 (data only; raw payload incl delta header, RF airtime incl overhead)
+Light brightness: 23 -> 14 B; 360 -> 319 ms
+Cover position: 14 -> 13 B; 319 -> 319 ms
+Climate current temperature: 25 -> 16 B; 380 -> 339 ms
+Light ON/OFF command: 74 -> 31 B; 605 -> 401 ms
+Light brightness command: 74 -> 34 B; 605 -> 421 ms
+Light ON+RGB+brightness+transition command: 74 -> 51 B; 605 -> 503 ms
+Climate mode command: 42 -> 30 B; 462 -> 401 ms
+Climate target command: 42 -> 33 B; 462 -> 421 ms
+Climate mode+target command: 42 -> 34 B; 462 -> 421 ms
+PASS: Fan/Lock/Valve descriptor, compact state, property delta, missing/recovery, commands, capability guards, strict Native API parsing, 10000 malformed input trials
+PASS: neutral fingerprints equal reference for 13 families, 2000 randomized state/metadata cases; duplicate/invalid schema rejection, eight simultaneous 8-fragment assemblies tail-first, replay and next single-fragment state
+PASS: link survey accounting, duplicate resolution, retry exclusion, invalid RSSI, budget, cancellation and rollover
+PASS: passive survey command, capability, fixed report and malformed receipt rejection
+PASS: bounded 9-source history, equal source weight, power-domain mean, worst occupancy, masks, local throttle, expiry and rollover; bytes=1840
+PASS: native diagnostic aggregate discovery and initial state
+PASS: quality evidence, directional minima, retry accounting, Wilson bounds, unknown samples, PHY, expiry and rollover
+PASS: covered alternate channel and one-step SF trial; channel trial 868150 kHz; worst sampled 75->0%; SF8 trial; est. margin 9.5 dB; 194B 995->554 ms; manual validation; separate trials
+PASS: offline, busy, missing/stale/weak evidence, band gaps, policy filter, hysteresis and invalid PHY
+PASS: power evidence, directional margin, lease bounds, cooldown, rollover and authenticated receipt flags
+PASS: 8000 node-period offsets, 997/1000 rounds distinct; mean added delay 2480 ms; PHY retry bounds, rollover, service cursor
+PASS: coordinated acceptance gate, margin boundary, retry, power, membership and wrap-safe lease reserve
+PASS: epoch failure at open/write/commit, no exposed uncommitted epoch, monotonic restore, exhaustion
+PASS: snapshot commit failure/retry/reboot replay rejection; invalid epochs/sequences; airtime commit failure denies TX
+PASS: timeout buffer reclamation, replay floor retained, same-sequence retry and millis wrap
+PASS: 8000 randomized eight-peer fragmented messages; dropped=14178, duplicated=18638; byte-identical single delivery
+PASS: 51 unchanged golden records; explicit new delta and two command layouts
 
-=== legacy ===
+=== legacy (exit 0) ===
 PASS: expired idle airtime checkpoint; failed write retains safe debt; reboot after expiry
 PASS: control reserve, override expiry/default-off, persistent full accounting and fail-closed storage
 PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel verification receipt recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration
@@ -29,6 +63,7 @@ PASS: SCAN discovery on saved non-bootstrap channel without gateway windows; pin
 PASS: authenticated discovery, per-session keys, strict admission, immediate command, gateway reboot, stale command/offer rejection, lost offer/confirm recovery, network/key mismatch, tampering and malformed profile
 PASS: continuous monitor deadline and acquisition timeout; no radio TX during monitor
 PASS: bounded single sweep, no incomplete publication, BUSY failure and fail-closed restoration
+PASS: local compatible monitor frame imported; incomplete grid excluded
 PASS: continuous monitor rejects commands, zero gateway TX and airtime, restore committed PHY/NVS and live Ping after Stop
 PASS: actual shared survey scheduler, exclusive lease, DIO gating, no TX, sweep chunks, migration/power guard, error restoration and continuous exclusive sweeps
 PASS: 1000 full 141-bin GFSK sweeps, publication throttle, hold across skipped frames, runtime validation and locking, four profiles/BWs, narrow scan, zero TX/NVS writes, restore LoRa
@@ -40,6 +75,13 @@ PASS: authenticated bounded restart hint, RENDEZVOUS recovery without forced sna
 PASS: authenticated bounded restart hint, SCAN recovery without forced snapshot, wrong key/MAC/network/mode and stale/tampered hint rejection
 PASS: two-node RENDEZVOUS restart broadcast and independent reassociation without forced snapshots (180000 simulated ms)
 PASS: two-node SCAN restart broadcast and independent reassociation without forced snapshots (6000 simulated ms)
+PASS: coordinated channel trial with injected complete RF observations; loss of first VERIFY receipt triggers rollback even after retry
+PASS: adaptive durable preference write failure retains old PHY and recovers both members
+PASS: expired node lease at VERIFY RX boundary rejects candidate and recovers
+PASS: expired node lease at FINALIZE RX boundary preserves durable new PHY and reconciles both members
+PASS: opt-in coordinated adaptive SF trial, two fresh VERIFY rounds before persistence, weak-link rollback, old PHY recovery, native controls and fresh-evidence guard
+PASS: eight-node coordinated SF migration, 16 VERIFY commands before durable decision, all radios restored to common operating PHY (35800 simulated ms)
+PASS: two real node schedulers dephase simultaneous periodic deadlines; both ordinary command queues served
 PASS: three-node RENDEZVOUS enrollment, independent telemetry/keys/commands, stable API ports, unanimous prepare/commit/verify/finalize, rejection, offline member, reboot and explicit removal
 PASS: three-node SCAN enrollment, independent telemetry/keys/commands, stable API ports, unanimous prepare/commit/verify/finalize, rejection, offline member, reboot and explicit removal
 PASS: three-node shared PHY migration, combined frequency/SF/BW/CR/preamble changes, rendezvous handoff, failed VERIFY rollback, durable restore and bootstrap return
@@ -52,17 +94,28 @@ PASS: automatic catalog, native metadata, deterministic ordering, exclusions, un
 PASS: end-to-end typed automatic discovery, exclusions, compact binary/text values, missing state and oversized text isolation
 PASS: laboratory migration rejection/commit, persisted extended PHY, restart rendezvous, return to bootstrap and lab-only bandwidth at 869.525 MHz
 PASS: native switch/number states, actuator dispatch, invalid step, dropped receipt and duplicate button command, explicit export allowlist
+PASS: compressed multi-fragment descriptor, lost fragment and byte-identical authenticated retry
 PASS: 32-entity extended descriptor over eight fragments, metadata, compact state, authenticated actuator at index 31, slow PHY/lost fragment recovery, airtime deferral and legacy catalog bounds
 PASS: event snapshots, coalescing, rate limit, numeric opt-in and precision, text opt-in, invalid states, disable, airtime deferral and unknown ID rejection
 PASS: associated delta chain, lost ACK, unchanged state preservation, periodic full refresh, compatibility switch and orphan delta rejection/reassociation
 PASS: native Select control, lost receipt, local change, invalid option, changed option list rejection, numeric/GPS event thresholds
 PASS: native Light descriptor, atomic RGB brightness transition, lost receipt, local event, unsupported CT rejection
 PASS: Cover control, lost receipt, local motion state, STOP cancels queued movement, changed traits rejected
+PASS: Climate authenticated command, lost receipt, local event, unsupported mode/range and changed traits rejection
+PASS: Climate dual-required traits, paired targets, partial target live-range check, missing and restored state
+PASS: native Fan/Lock/Valve discovery, atomic fan control, local speed, lost receipts, PIN-required rejection, valve STOP priority
+PASS: property delta selected on air for Light, Cover, Climate; exact payload lengths, lost ACK and unchanged properties preserved
 PASS: extended narrow bandwidth/SF12 wide-band migrations, persisted codes, excessive airtime rejected and bootstrap restored
+PASS: RC1 snapshot write fault and retry; 30 update cycles at 20% configured random loss, 90 s outage, recovery; dropped=34; simulated clock=1221500 ms
+PASS: authenticated remote link survey; five probes, dropped receipt, paired first-attempt RSSI/SNR, cancellation, budget and unchanged PHY
+PASS: opt-in TX power trial, authenticated button, lost receipt, total RF outage, local rollback, no NVS write, migration/power/cooldown guards
+PASS: authenticated remote passive sweep, cached receipt retry, RX restoration, failed sampling and fail-closed restoration
+PASS: two authenticated remote passive reports aggregated with independent source weights and common native state
+PASS: two-node survey isolation, single active survey, ordinary command priority and independent completed reports
 PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend legacy synchronous
 
-=== async ===
+=== async (exit 0) ===
 PASS: expired idle airtime checkpoint; failed write retains safe debt; reboot after expiry
 PASS: control reserve, override expiry/default-off, persistent full accounting and fail-closed storage
 PASS: frequency migration on matched channel, command on new channel, return to bootstrap, lost migration receipt and lost new-channel verification receipt recovery, local channel rejection, node reboot in rendezvous windows, gateway reboot and saved preference restoration
@@ -79,6 +132,13 @@ PASS: authenticated bounded restart hint, RENDEZVOUS recovery without forced sna
 PASS: authenticated bounded restart hint, SCAN recovery without forced snapshot, wrong key/MAC/network/mode and stale/tampered hint rejection
 PASS: two-node RENDEZVOUS restart broadcast and independent reassociation without forced snapshots (42000 simulated ms)
 PASS: two-node SCAN restart broadcast and independent reassociation without forced snapshots (16000 simulated ms)
+PASS: coordinated channel trial with injected complete RF observations; loss of first VERIFY receipt triggers rollback even after retry
+PASS: adaptive durable preference write failure retains old PHY and recovers both members
+PASS: expired node lease at VERIFY RX boundary rejects candidate and recovers
+PASS: expired node lease at FINALIZE RX boundary preserves durable new PHY and reconciles both members
+PASS: opt-in coordinated adaptive SF trial, two fresh VERIFY rounds before persistence, weak-link rollback, old PHY recovery, native controls and fresh-evidence guard
+PASS: eight-node coordinated SF migration, 16 VERIFY commands before durable decision, all radios restored to common operating PHY (46310 simulated ms)
+PASS: two real node schedulers dephase simultaneous periodic deadlines; both ordinary command queues served
 PASS: three-node RENDEZVOUS enrollment, independent telemetry/keys/commands, stable API ports, unanimous prepare/commit/verify/finalize, rejection, offline member, reboot and explicit removal
 PASS: three-node SCAN enrollment, independent telemetry/keys/commands, stable API ports, unanimous prepare/commit/verify/finalize, rejection, offline member, reboot and explicit removal
 PASS: three-node shared PHY migration, combined frequency/SF/BW/CR/preamble changes, rendezvous handoff, failed VERIFY rollback, durable restore and bootstrap return
@@ -91,32 +151,90 @@ PASS: automatic catalog, native metadata, deterministic ordering, exclusions, un
 PASS: end-to-end typed automatic discovery, exclusions, compact binary/text values, missing state and oversized text isolation
 PASS: laboratory migration rejection/commit, persisted extended PHY, restart rendezvous, return to bootstrap and lab-only bandwidth at 869.525 MHz
 PASS: native switch/number states, actuator dispatch, invalid step, dropped receipt and duplicate button command, explicit export allowlist
+PASS: compressed multi-fragment descriptor, lost fragment and byte-identical authenticated retry
 PASS: 32-entity extended descriptor over eight fragments, metadata, compact state, authenticated actuator at index 31, slow PHY/lost fragment recovery, airtime deferral and legacy catalog bounds
 PASS: event snapshots, coalescing, rate limit, numeric opt-in and precision, text opt-in, invalid states, disable, airtime deferral and unknown ID rejection
 PASS: associated delta chain, lost ACK, unchanged state preservation, periodic full refresh, compatibility switch and orphan delta rejection/reassociation
 PASS: native Select control, lost receipt, local change, invalid option, changed option list rejection, numeric/GPS event thresholds
 PASS: native Light descriptor, atomic RGB brightness transition, lost receipt, local event, unsupported CT rejection
 PASS: Cover control, lost receipt, local motion state, STOP cancels queued movement, changed traits rejected
+PASS: Climate authenticated command, lost receipt, local event, unsupported mode/range and changed traits rejection
+PASS: Climate dual-required traits, paired targets, partial target live-range check, missing and restored state
+PASS: native Fan/Lock/Valve discovery, atomic fan control, local speed, lost receipts, PIN-required rejection, valve STOP priority
+PASS: property delta selected on air for Light, Cover, Climate; exact payload lengths, lost ACK and unchanged properties preserved
 PASS: extended narrow bandwidth/SF12 wide-band migrations, persisted codes, excessive airtime rejected and bootstrap restored
+PASS: RC1 snapshot write fault and retry; 30 update cycles at 20% configured random loss, 90 s outage, recovery; dropped=34; simulated clock=1221500 ms
+PASS: authenticated remote link survey; five probes, dropped receipt, paired first-attempt RSSI/SNR, cancellation, budget and unchanged PHY
+PASS: opt-in TX power trial, authenticated button, lost receipt, total RF outage, local rollback, no NVS write, migration/power/cooldown guards
+PASS: async driver does not advertise or attempt unsupported passive survey
+PASS: two-node survey isolation, single active survey, ordinary command priority and independent completed reports
 PASS: durable airtime across reboot, failed storage blocks TX, persisted snapshot replay rejection
 PASS: real gateway/node C++ over simulated radio: AES-GCM, standalone TX, lost receipt retry, single execution, FIFO, limits, ping, snapshot, restart recovery, replay rejection, airtime failure; async branch also tests BUSY/timeout; backend native async
 
-=== dist ===
+=== ota (exit 0) ===
+Manifest: 192 bytes; key ID: 99b0f5a34d6b5d1ca33514f22ab797e0
+PASS: Python signed manifest verified by C++ OpenSSL; exact image digest
+PASS: opt-in, exact target, partition capacity, release floor and pinned key
+PASS: all 192 byte mutations, 192 truncated lengths, trailing data and null
+PASS: 10000 deterministic three-bit mutations
+PASS: rejected input does not replace authorized metadata; image corruption detectable
+Manifest: 192 bytes; key ID: 99b0f5a34d6b5d1ca33514f22ab797e0
+PASS: signed admission, strict lengths/window, out-of-order chunks, duplicate/conflict and volatile restart
+PASS: torn write, failed checkpoint, ambiguous committed checkpoint, partial final chunk and full hash on restart
+PASS: checkpoint corruption, wrong identity, invalid offsets, storage errors fail closed
+PASS: 100 randomized transfers, 1617 restarts, exactly three durable blocks per image; receiver size 4176 bytes
+PASS: encrypted selective transfer, restart after durable block, 8229 image bytes, 150 frames, 33 dropped, 117 replays rejected; final image identical
+PASS: strict codec, 10000 random inputs, direction, epoch, authentication and frame limits
+PASS: durable separate EU ledgers, OTA reserve, queue precedence, reboot debt, NVS failure and lab expiry; low=95, high=950 frames
+Manifest: 192 bytes; key ID: 99b0f5a34d6b5d1ca33514f22ab797e0
+PASS: encrypted selective transfer, restart after durable block, 1048613 image bytes, 14604 frames, 2895 dropped, 11709 replays rejected; final image identical
+PASS: strict codec, 10000 random inputs, direction, epoch, authentication and frame limits
+PASS: durable separate EU ledgers, OTA reserve, queue precedence, reboot debt, NVS failure and lab expiry; low=95, high=950 frames
+PASS: process reopened at 8192 bytes; full persisted SHA-256 verified (1048613 bytes)
+PASS: process reopened at 1048613 bytes; full persisted SHA-256 verified (1048613 bytes)
+PASS: six process executions, three forced exits, durable 1 MiB + 37 byte image identical to source
+
+=== san (exit 0) ===
+Manifest: 192 bytes; key ID: 05874d28cace6fa60ecccabd698083bf
+PASS: Python signed manifest verified by C++ OpenSSL; exact image digest
+PASS: opt-in, exact target, partition capacity, release floor and pinned key
+PASS: all 192 byte mutations, 192 truncated lengths, trailing data and null
+PASS: 10000 deterministic three-bit mutations
+PASS: rejected input does not replace authorized metadata; image corruption detectable
+Manifest: 192 bytes; key ID: 05874d28cace6fa60ecccabd698083bf
+PASS: signed admission, strict lengths/window, out-of-order chunks, duplicate/conflict and volatile restart
+PASS: torn write, failed checkpoint, ambiguous committed checkpoint, partial final chunk and full hash on restart
+PASS: checkpoint corruption, wrong identity, invalid offsets, storage errors fail closed
+PASS: 100 randomized transfers, 1617 restarts, exactly three durable blocks per image; receiver size 4176 bytes
+PASS: encrypted selective transfer, restart after durable block, 8229 image bytes, 150 frames, 33 dropped, 117 replays rejected; final image identical
+PASS: strict codec, 10000 random inputs, direction, epoch, authentication and frame limits
+PASS: durable separate EU ledgers, OTA reserve, queue precedence, reboot debt, NVS failure and lab expiry; low=95, high=950 frames
+Manifest: 192 bytes; key ID: 05874d28cace6fa60ecccabd698083bf
+PASS: encrypted selective transfer, restart after durable block, 1048613 image bytes, 14604 frames, 2895 dropped, 11709 replays rejected; final image identical
+PASS: strict codec, 10000 random inputs, direction, epoch, authentication and frame limits
+PASS: durable separate EU ledgers, OTA reserve, queue precedence, reboot debt, NVS failure and lab expiry; low=95, high=950 frames
+PASS: process reopened at 8192 bytes; full persisted SHA-256 verified (1048613 bytes)
+PASS: process reopened at 1048613 bytes; full persisted SHA-256 verified (1048613 bytes)
+PASS: six process executions, three forced exits, durable 1 MiB + 37 byte image identical to source
+
+=== distribution (exit 0) ===
 PASS: proxy standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: tracker standalone remote/local equivalence, secrets, unchanged radio and hardware settings
 PASS: no required packages; legacy package files still available
 PASS: standalone RX-only survey YAML remote/local parity, exclusive radio ownership, 141 bins and six chunks
 PASS: shared survey example uses identical gateway configuration, Wi-Fi/API/OTA and existing radio pins; no second SPI owner
 
-PASS: Cover example YAML syntax (not ESPHome validation)
+=== policy (exit 0) ===
+PASS: EU868 ERP/duty policy, explicit authorized/lab caps, hardware ceiling and laboratory-only opt-in
+PASS: channel allowlists, bootstrap requirement and Python/C++ channel-plan parity
+PASS: finite SCAN modulation catalog, bootstrap preset and subset validation
+PASS: Python/C++ SCAN preset parity
 
-=== compression (synthetic payloads; not firmware compression) ===
-Synthetic codec fixtures; lengths include hypothetical 3-byte compressed envelope (codec ID + decoded length). No compression for raw fallback.
-Sample | raw | XZ | raw LZMA1 (4 KiB dict) | raw DEFLATE | LZ4 block | best candidate | raw airtime ms | best airtime ms
-tracker_descriptor | 292 | 279 | 214 | 211 | 246 | DEFLATE | 1867 | 1498
-tracker_full | 39 | 99 | 54 | 45 | 44 | raw | 442 | 442
-battery_delta | 18 | 79 | 30 | 22 | 23 | raw | 339 | 339
-gps_battery_delta | 26 | 87 | 39 | 30 | 31 | raw | 380 | 380
-32_descriptor | 1113 | 375 | 319 | 370 | 498 | LZMA1 | 6924 | 1990
-32_full_varied | 135 | 199 | 140 | 143 | 140 | raw | 872 | 872
-32_full_equal | 135 | 87 | 26 | 18 | 24 | DEFLATE | 872 | 339
+=== airtime (exit 0) ===
+PASS: actual durable checkpoint expression, unsigned int and unsigned long, rounding and cap boundaries (host type model)
+
+=== card (exit 0) ===
+PASS: coherent chunk parsing, dBm conversion, rejects missing/mixed sweeps and invalid occupancy
+PASS: authoritative session Max Hold decoding, frame coherence and peak validation
+PASS: Site Survey result validation, missing RSSI, actual visit index and relative display levels
+PASS: alpha2 structural evidence, legacy reports, custom names, slot progress, inconsistent counts rejected

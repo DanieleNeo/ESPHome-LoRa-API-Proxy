@@ -1,0 +1,3 @@
+# Host tools only; ESPHome commonly already depends on noiseprotocol.
+noiseprotocol==0.3.1
+cryptography

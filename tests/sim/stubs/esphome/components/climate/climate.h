@@ -1,0 +1,7 @@
+#pragma once
+#include "esphome/components/sensor/sensor.h"
+namespace esphome::climate {
+enum ClimateMode:uint8_t{CLIMATE_MODE_OFF=0,CLIMATE_MODE_HEAT_COOL=1,CLIMATE_MODE_COOL=2,CLIMATE_MODE_HEAT=3,CLIMATE_MODE_AUTO=6};
+struct ClimateTraits{uint8_t modes=9,flags=33,unit=0;float lo=10,hi=30,step=.5f;bool supports_mode(ClimateMode m)const{return modes&(1u<<m);}uint32_t get_feature_flags()const{return flags;}uint8_t get_temperature_unit()const{return unit;}float get_visual_min_temperature()const{return lo;}float get_visual_max_temperature()const{return hi;}float get_visual_target_temperature_step()const{return step;}float get_visual_current_temperature_step()const{return .1f;}};
+struct Climate:sensor::Sensor{ClimateTraits traits;ClimateMode mode=CLIMATE_MODE_OFF;uint8_t action=0;float current_temperature=20,target_temperature=21,target_temperature_low=19,target_temperature_high=24;unsigned calls=0;ClimateTraits get_traits()const{return traits;}struct Call{Climate*s;int mode=-1;float target=NAN,lo=NAN,hi=NAN;void set_mode(ClimateMode m){mode=m;}void set_target_temperature(float v){target=v;}void set_target_temperature_low(float v){lo=v;}void set_target_temperature_high(float v){hi=v;}void perform(){++s->calls;if(mode>=0)s->mode=ClimateMode(mode);if(std::isfinite(target))s->target_temperature=target;if(std::isfinite(lo))s->target_temperature_low=lo;if(std::isfinite(hi))s->target_temperature_high=hi;}};Call make_call(){return {this};}};
+}

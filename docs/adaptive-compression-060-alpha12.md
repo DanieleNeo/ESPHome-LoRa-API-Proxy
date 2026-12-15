@@ -1,0 +1,27 @@
+# 0.6.0-alpha12 — Protocol optimization and adaptive compression
+
+## Scope and compatibility policy
+
+The project is pre-release: binary backwards compatibility is no longer an architecture constraint. This release intentionally replaces the fixed-width delta bitmap, and introduces an authenticated compressed snapshot envelope. All participating gateway and node firmware should be updated together. No NVS reset, key change, YAML edit or frontend change is required. Preserve durable epoch and replay state, radio policy and hardware pin mapping. The optional `adaptive_compression: false` is a diagnostic control, not a way to restore alpha11 compatibility (the delta format has changed regardless). Non-associated standalone telemetry remains uncompressed. Existing raw descriptor/state formats remain because they serve the raw fallback and standalone mode; there is no parallel legacy delta decoder. No full frame-header redesign is attempted: removing authentication, epoch, sequence or fragment fields merely to save bytes would require a distinct security review.
+
+## Wire format
+
+The delta prefix changes from `00 FD` to `00 FB`. Fingerprint (LE32) and acknowledged base sequence (LE32) remain; the bitmap is now exactly `ceil(catalog_entity_count/8)` bytes, least significant byte first. Values follow in ascending catalog order. Empty, out-of-range and stateless bits, trailing bytes, mismatched base and fingerprints are rejected. Header length is 11–14 bytes instead of 14. For a tracker of eight entities, a single numeric delta is 15 bytes instead of 18. No old marker decoder is maintained.
+
+Compression marker `00 FC` is valid for associated snapshot data only. Bytes 2–3 are the uncompressed length (LE16, 32–1280 inclusive); the rest is bounded LZSS. Each group begins with one flag byte (least significant bit first). A clear bit means one literal byte, a set bit means two-byte LE match: bits 0–10 = backwards distance minus one; bits 11–15 = length minus three. Length 3–34, maximum decoded snapshot 1280 bytes, overlap allowed. Unused flag bits must be zero; no trailing bytes, nested envelope, invalid distance, overrun or expansion are accepted. No data are published or replay watermark committed before decoding and normal entity validation succeed. Decoder uses a temporary bounded vector, committing output only on success. Per-fragment GCM authentication and reassembly happen before decompression.
+
+The encoder uses a 512-entry uint16_t last-position hash table (1024 bytes scratch), at most 34 comparisons per token, no dictionary negotiation or external library. It skips payloads shorter than 32 bytes and abandons candidates that cannot be smaller. The chosen candidate must strictly reduce the sum of `phy_airtime_ms` across all fragments (includes per-frame overhead and budget margin). When an eligible delta exists, the node compares the independently optimized full and delta payloads, selecting lower modeled airtime; equal cost favors fewer bytes. Periodic complete state/descriptor refreshes remain independent of early deltas. The chosen bytes are frozen for retries; all accounting uses the actual transmitted packet length. Long-descriptor preflight still uses actual fragment count/cost. The raw maximum catalog size and reassembly cap are unchanged. This design does not claim that RF airtime reduction equals total energy savings; MCU CPU, memory, gaps, ACK and retries matter too.
+
+## Benchmark
+
+`python tests/benchmark_adaptive.py` compiles the production serializer and compressor against synthetic fixtures. It compares with host LZMA1 raw (4 KiB dictionary), DEFLATE raw and LZ4 (if installed). Candidate lengths include a four-byte hypothetical/actual envelope; the raw fallback has no envelope. Host-only results are in `tests/adaptive-benchmark.txt`. On the 32-sensor descriptor, the selected production codec is less compact than LZMA1 but has a small bounded scratch area, bounded operations and no additional embedded dependency. Target heap/stack, flash, encoding CPU/energy remain to measure. Heatshrink and target LZMA/DEFLATE implementations were not benchmarked on hardware. OTA compression is a separate evaluation, not implemented here.
+
+## Qualification
+
+`test_alpha12.cpp` exercises 5120 payload/pattern pairs, 20000 malformed envelope fuzz cases, all 32 bitmap widths/catalog sizes, strict airtime gain, raw fallback, truncated/trailing data, invalid references, bounded decoded length and old marker rejection. Golden alpha10 fixtures retain 53 unchanged records; the delta record is checked against its explicitly transformed layout, not silently regenerated. Real node/gateway C++ with fake ESPHome/radio and OpenSSL AES-GCM passes both backend simulations, including lost compressed fragment and byte-identical sealed retry. Original slow eight-fragment test disables compression deliberately to preserve worst-case raw fragmentation coverage. Actual outputs are in `tests/host-results.txt`.
+
+No ESPHome target build, actual RF measurements or hardware qualification were performed. See `hardware-qualification-060.md`. User distribution remains deferred; cumulative patch will be produced from the actual installed/downloaded baseline when requested.
+
+## Next
+
+Alpha13: generic property serialization (schema-driven state/command fields, capability constraints, property-level deltas). Additional entity types follow in alpha14; memory/performance optimization in alpha15. Preserve function and security, not historical encodings by default.

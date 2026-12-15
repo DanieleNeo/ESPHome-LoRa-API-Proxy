@@ -1,0 +1,33 @@
+cmake_minimum_required(VERSION 3.16)
+project(lap_noise_native LANGUAGES C CXX)
+find_package(Threads REQUIRED)
+find_package(OpenSSL REQUIRED)
+foreach(dep LAP_NOISE_SOURCE LAP_SODIUM_SOURCE)
+  if(NOT EXISTS "${${dep}}/CMakeLists.txt")
+    message(FATAL_ERROR "Missing ${dep}; supply the pinned official source archive")
+  endif()
+endforeach()
+# Build the packaged ESPHome fork, not a system or upstream replacement.
+set(NOISE_C_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(NOISE_C_FIND_LIBSODIUM OFF CACHE BOOL "" FORCE)
+add_subdirectory("${LAP_SODIUM_SOURCE}" "${CMAKE_BINARY_DIR}/sodium")
+add_subdirectory("${LAP_NOISE_SOURCE}" "${CMAKE_BINARY_DIR}/noise")
+# Match the IDF component's single-protocol configuration. Native entropy is
+# provided by the official sodium backend instead of the ESPHome ESP32 hook.
+set(lap_noise_defines NOISE_USE_PROTOCOL_NAME_TABLE=0 NOISE_USE_FALLBACK=0
+    NOISE_USE_HFS=0 NOISE_USE_CUSTOM_RAND=0)
+target_compile_definitions(noise_c PRIVATE ${lap_noise_defines})
+add_executable(lap_noise_real ../test_ota_supervisor.cpp)
+target_compile_features(lap_noise_real PRIVATE cxx_std_17)
+target_compile_definitions(lap_noise_real PRIVATE LAP_NOISE_REAL_HOST_TEST ${lap_noise_defines})
+target_include_directories(lap_noise_real PRIVATE ../sim/stubs)
+# Tests contain assertions with side effects; never compile them out.
+target_compile_options(lap_noise_real PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+target_link_libraries(lap_noise_real PRIVATE esphome::noise_c Threads::Threads OpenSSL::Crypto)
+option(LAP_SANITIZE "Enable ASan/UBSan on the real host transport and libraries" OFF)
+if(LAP_SANITIZE)
+  foreach(t lap_noise_real noise_c sodium)
+    target_compile_options(${t} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+  endforeach()
+  target_link_options(lap_noise_real PRIVATE -fsanitize=address,undefined -no-pie)
+endif()

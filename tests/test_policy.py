@@ -53,3 +53,41 @@ for bw,sf,cr,pre in re.findall(r'Phy\{BOOTSTRAP_KHZ,(\d+),(\d+),(\d+),(\d+)\}',r
     parsed.append(f'SF{sf}_BW{bw}_CR4{cr}_P{pre}')
 assert tuple(parsed)==SCAN_MODULATIONS
 print('PASS: Python/C++ SCAN preset parity')
+
+assert policy_error(dict(p,fast_high_band_duty_cycle_percent=10)) is None
+assert policy_error(dict(p,fast_high_band_duty_cycle_percent=0)) is None
+for bad in (-1,0.5,10.01,float('nan'),float('inf')):
+    assert policy_error(dict(p,fast_high_band_duty_cycle_percent=bad))
+assert policy_error(dict(p,fast_high_band_duty_cycle_percent=10,allowed_operating_channels=[868300]))
+for profile in ('LABORATORY','LICENSED'):
+    assert policy_error(dict(p,profile=profile,fast_high_band_duty_cycle_percent=10))
+print('PASS: FAST opt-in high-band policy, invalid limits, allowlist and profile rejection')
+
+from ota_credentials_rules import gateway_credentials_error, node_credentials_error
+from base64 import b64encode
+shared=b64encode(bytes([1])*32).decode(); k1=b64encode(bytes([2])*32).decode(); k2=b64encode(bytes([3])*32).decode()
+a={'mac':'02:00:00:00:00:01','key':k1}; b={'mac':'02:00:00:00:00:02','key':k2}
+assert gateway_credentials_error(shared,[a,b]) is None
+assert gateway_credentials_error(shared,[a,dict(b,key=k1)])
+assert gateway_credentials_error(shared,[a,dict(b,mac=a['mac'])])
+assert gateway_credentials_error(shared,[dict(a,key=shared)])
+assert gateway_credentials_error(shared,[dict(a,mac='01:00:00:00:00:01')])
+assert gateway_credentials_error(shared,[dict(a,mac='00:00:00:00:00:00')])
+assert gateway_credentials_error(shared,[dict(a,key='invalid')])
+assert gateway_credentials_error(shared,[a]*9)
+assert node_credentials_error(shared,k1) is None and node_credentials_error(shared,shared)
+print('PASS: static OTA credential schema, duplicate MAC/root rejection, malformed and shared key rejection')
+
+from ota_deployment_rules import node_deployment_error, signing_key_bytes
+cfg={'radio_discovery':True,'ota_radio_key':'individual','ota_deployment':{'public_key':'04'+'01'*64}}
+assert not node_deployment_error({},cfg)
+for conflict in ('safe_mode','ota','web_server'):
+    assert node_deployment_error({conflict:{}},cfg)
+assert node_deployment_error({},dict(cfg,radio_discovery=False))
+assert node_deployment_error({},dict(cfg,ota_radio_key=''))
+assert not node_deployment_error({'ota':{}},{})
+for key in ('00'+'01'*64,'04'+'00'*64,'04ff','04'+'zz'*64):
+    try: signing_key_bytes(key)
+    except ValueError: pass
+    else: raise AssertionError('accepted invalid signing key encoding')
+print('PASS: opt-in node OTA deployment credential and competing writer checks')

@@ -1,0 +1,9 @@
+Synthetic serialized samples. Bytes include 4-byte compression envelope; raw fallback has no envelope. SF9/BW125/CR4/5/P8: sum of packet airtime including RF overhead and budget margin; excludes ACK, retries and gaps.
+sample | raw B | selected B | LZMA1 B | DEFLATE B | LZ4 B | SF7 raw/selected ms | SF9 raw/selected ms | SF10 raw/selected ms
+tracker_descriptor | 292 | 242 | 215 | 212 | 247 | 595/523 | 1867/1621 | 3343/2933
+tracker_full | 39 | 39 | 55 | 46 | 45 | 144/144 | 442/442 | 791/791
+battery_delta | 15 | 15 | 29 | 21 | 21 | 108/108 | 339/339 | 586/586
+gps_battery_delta | 23 | 23 | 38 | 30 | 29 | 118/118 | 360/360 | 668/668
+32_descriptor | 1113 | 414 | 320 | 371 | 499 | 2216/862 | 6924/2677 | 12377/4789
+32_full_varied | 135 | 135 | 141 | 144 | 141 | 282/282 | 872/872 | 1569/1569
+32_full_equal | 135 | 25 | 27 | 19 | 25 | 282/123 | 872/380 | 1569/668
